@@ -6,6 +6,6 @@
     "test": "node --test"
   },
   "dependencies": {
-    "pino": "^9.5.0"
+    "pino": "^10.4.0"
   }
 }
