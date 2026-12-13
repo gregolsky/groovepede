@@ -6,7 +6,7 @@ export const PREF_SERVICE_KEY  = 'gp_pref_service';
 // Resolver — server-side album-page fetch + extraction that bypasses the CORS
 // block (browsers can't fetch another service's album page directly).
 // All resolution goes through this. See: specs/resolver-proxy.md, backend/
-export const RESOLVER_BASE = 'https://api.groovepede.gregolsky.pl';
+export const RESOLVER_BASE = 'https://api-groovepede.gregolsky.pl';
 // ECDSA-P256 private key (PKCS8 DER, base64) used to sign x-gp-token per request.
 // Injected at build time — never in source. Set VITE_GP_PRIVATE_KEY in .env.local
 // for dev, or as a GitHub Actions secret for CI. Ships in the bundle at runtime

@@ -180,7 +180,7 @@ test('sharing an album already queued under a different link says so (dedupe by 
 test('sharing an unresolvable link explains the failure instead of doing nothing', async ({ page, context }) => {
   await fakeStandalone(context);
   await stubApis(context);
-  await context.route('**/api.groovepede.gregolsky.pl/**', route =>
+  await context.route('**/api-groovepede.gregolsky.pl/**', route =>
     route.fulfill({ status: 404, contentType: 'application/json', body: '{}' }));
 
   await page.goto(`/?url=${encodeURIComponent(SHARE_URL)}`, { waitUntil: 'commit' });
@@ -201,7 +201,7 @@ test('sharing while the resolver is down still confirms the link was saved', asy
   await context.addInitScript(() => { window.close = () => {}; });
   // 503 is retryable, so a stub is saved and retried later — the share is not lost,
   // and the overlay has to say so rather than looking like a failure.
-  await context.route('**/api.groovepede.gregolsky.pl/**', route =>
+  await context.route('**/api-groovepede.gregolsky.pl/**', route =>
     route.fulfill({ status: 503, contentType: 'application/json', body: '{}' }));
 
   await page.goto(`/?url=${encodeURIComponent(SHARE_URL)}`, { waitUntil: 'commit' });

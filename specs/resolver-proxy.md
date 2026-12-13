@@ -49,7 +49,7 @@ Browser (Origin: https://groovepede.gregolsky.pl)
   │  GET /v1/album?url=…
   │  Header: x-gp-token: <signed token>
   ▼
-nginx on the Pi  (api.groovepede.gregolsky.pl)
+nginx on the Pi  (api-groovepede.gregolsky.pl)
   │  TLS (Let's Encrypt) · per-IP rate limit · fail2ban
   ▼
 resolver (node:http)
@@ -78,7 +78,7 @@ resolver (node:http)
 
 ## Handler contract
 
-**Endpoints:** `GET https://api.groovepede.gregolsky.pl/v1/album` (album
+**Endpoints:** `GET https://api-groovepede.gregolsky.pl/v1/album` (album
 metadata + cross-links), `/v1/artist` (artist image URL), and `/v1/tracks`
 (Deezer tracklist — sources the Explore card's tracklist for every album, not
 only ones connected to a Spotify account; there is no user login anywhere in

@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { stubExternals, makeAlbumResponse, KEYS } from './helpers.js';
 
 function stubResolver(context) {
-  return context.route('https://api.groovepede.gregolsky.pl/**', route =>
+  return context.route('https://api-groovepede.gregolsky.pl/**', route =>
     route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -130,7 +130,7 @@ test('importing a JSON backup from the hero populates the queue', async ({ page,
   // The backup below already carries title/artist, so parseBackup restores it
   // directly (never becomes a pending stub) — this route is defensive, in case
   // that ever changes, rather than one this specific test actually exercises.
-  await context.route('https://api.groovepede.gregolsky.pl/**', route =>
+  await context.route('https://api-groovepede.gregolsky.pl/**', route =>
     route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -186,7 +186,7 @@ test('importing falls back to MusicBrainz when the resolver is unavailable', asy
 
   // Resolver returns 503 (server error) — retryable, but resolveAlbumResilient tries MB immediately.
   // 429 retry/backoff timing is covered by unit tests; E2E just validates the MB path.
-  await context.route('https://api.groovepede.gregolsky.pl/**', route =>
+  await context.route('https://api-groovepede.gregolsky.pl/**', route =>
     route.fulfill({ status: 503, contentType: 'application/json', body: '{"code":503}' })
   );
 
@@ -239,7 +239,7 @@ test('unresolvable import link is dropped and shown in the summary modal', async
   await stubLastfm(context);
 
   // Resolver returns a non-retryable 404 — album not found
-  await context.route('https://api.groovepede.gregolsky.pl/**', route =>
+  await context.route('https://api-groovepede.gregolsky.pl/**', route =>
     route.fulfill({ status: 404, contentType: 'application/json', body: '{"code":404}' })
   );
   // MusicBrainz also returns not-found (relations array empty)
@@ -378,7 +378,7 @@ test('resolution resumes when user returns to tab (visibilitychange)', async ({ 
 
   // Resolver is unavailable; MB resolves on the second request (simulating resumed resolution)
   let mbCallCount = 0;
-  await context.route('https://api.groovepede.gregolsky.pl/**', route =>
+  await context.route('https://api-groovepede.gregolsky.pl/**', route =>
     route.fulfill({ status: 503, contentType: 'application/json', body: '{"code":503}' })
   );
   await context.route('https://musicbrainz.org/**', route => {

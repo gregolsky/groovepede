@@ -248,7 +248,7 @@ Manual pull (what to run when debugging the unattended path):
 ```bash
 ~/.ansible-pull/groovepede/backend/ansible/pull-deploy.sh   # or the curl one-liner above
 journalctl -u ntfy-client -n 50                             # did the trigger fire?
-curl -s https://api.groovepede.gregolsky.pl/healthz          # {"ok":true,"commit":"<sha>"}
+curl -s https://api-groovepede.gregolsky.pl/healthz          # {"ok":true,"commit":"<sha>"}
 ```
 
 **Rollback:** `sudo systemctl disable --now ntfy-client` and use `./deploy.sh`.

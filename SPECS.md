@@ -90,7 +90,7 @@ pasted URL server-side, extracts `{title, artist, cover, year}` with a small
 per-service routine, then cross-links to Deezer and Apple/iTunes via their own
 free keyless search APIs.
 
-- **Base**: `https://api.groovepede.gregolsky.pl` (`RESOLVER_BASE` in config.js)
+- **Base**: `https://api-groovepede.gregolsky.pl` (`RESOLVER_BASE` in config.js)
 - **Endpoint**: `GET /v1/album?url=<encoded>`
 - **Auth**: `x-gp-token`, an ECDSA-P256 signature over `"<ts>\n<url>"` (see `sign.js`)
 - **Caching**: 60 days in the resolver's SQLite cache; resolved records then live

@@ -35,7 +35,7 @@ jobs:
           # commit, the wait step below cannot prove the trigger worked — it
           # would pass on the pre-existing state. That false pass has already
           # happened once and hid a topic mismatch, hence this check.
-          got=$(curl -fsS --max-time 10 https://api.groovepede.gregolsky.pl/healthz 2>/dev/null \
+          got=$(curl -fsS --max-time 10 https://api-groovepede.gregolsky.pl/healthz 2>/dev/null \
                 | sed -n 's/.*"commit":"\([^"]*\)".*/\1/p') || got=""
           echo "commit=$got" >> "$GITHUB_OUTPUT"
           echo "Pi currently serving: ${got:-unreachable}"
@@ -75,7 +75,7 @@ jobs:
           # come back from the *old* build, which is precisely the failure this
           # is meant to catch.
           for i in $(seq 1 30); do
-            got=$(curl -fsS --max-time 10 https://api.groovepede.gregolsky.pl/healthz 2>/dev/null \
+            got=$(curl -fsS --max-time 10 https://api-groovepede.gregolsky.pl/healthz 2>/dev/null \
                   | sed -n 's/.*"commit":"\([^"]*\)".*/\1/p') || got=""
             if [ "$got" = "$WANT" ]; then
               echo "Pi is serving $got"

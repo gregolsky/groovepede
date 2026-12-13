@@ -12,7 +12,7 @@ const DONE_KEY = 'gp_done';
 // just as much as app-origin ones (it's the signal for signing-key drift or
 // a dead Pi), everything else (Last.fm, cover art CDNs, Spotify) is ignored
 // so third-party flakiness never reddens a deploy.
-const RESOLVER_ORIGIN = 'https://api.groovepede.gregolsky.pl';
+const RESOLVER_ORIGIN = 'https://api-groovepede.gregolsky.pl';
 
 /**
  * Watches a page for the failure signals this suite cares about and returns

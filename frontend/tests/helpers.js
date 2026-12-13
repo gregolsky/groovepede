@@ -79,7 +79,7 @@ export async function stubExternals(context, { resolver = makeAlbumResponse() } 
   await context.route('https://musicbrainz.org/**', route => route.fulfill(json({}, 404)));
 
   if (resolver !== null) {
-    await context.route('https://api.groovepede.gregolsky.pl/**', route =>
+    await context.route('https://api-groovepede.gregolsky.pl/**', route =>
       route.fulfill(typeof resolver === 'number' ? json({}, resolver) : json(resolver))
     );
   }
@@ -94,7 +94,7 @@ export async function stubExternals(context, { resolver = makeAlbumResponse() } 
 export async function gatedResolver(context, body) {
   let release;
   const held = new Promise(r => { release = r; });
-  await context.route('https://api.groovepede.gregolsky.pl/**', async route => {
+  await context.route('https://api-groovepede.gregolsky.pl/**', async route => {
     await held;
     await route.fulfill(json(body));
   });
