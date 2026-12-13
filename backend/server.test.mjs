@@ -258,7 +258,7 @@ test('handleRequest: /v1/log decodes a multi-byte character split across body ch
   assert.equal(reported.f.msg, 'Mgła');
 });
 
-test('handleRequest: a 404 is logged at warn — these are the hits fail2ban watches for', async () => {
+test('handleRequest: a 404 is logged at warn', async () => {
   const warnings = [];
   const logger = { child: () => logger, warn: (f, m) => warnings.push({ f, m }), info: () => {}, error: () => {}, debug: () => {} };
   const req = mockReq({ url: '/nonexistent-path' });

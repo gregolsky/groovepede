@@ -1,4 +1,4 @@
-# Let's Encrypt certs + nginx logs — never overwritten by a deploy.
+# nginx logs (and leftovers of the old Let's Encrypt setup) — never overwritten by a deploy.
 data/
 
 node_modules/

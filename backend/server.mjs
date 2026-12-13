@@ -192,7 +192,7 @@ export async function handleRequest(req, res, { cache, port = PORT, logger = NOO
 
     // The only album-metadata endpoint — matches what the PWA calls.
     if (u.pathname !== '/v1/album') {
-      // These are the hits fail2ban's gp-scanner jail is watching for.
+      // Unknown paths: scanners, mostly (Cloudflare's path rule stops most first).
       rlog.warn({ path: u.pathname }, 'not found');
       res.writeHead(404, { 'content-type': 'application/json' });
       res.end('{"_error":"not found"}');

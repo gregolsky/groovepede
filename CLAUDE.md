@@ -13,7 +13,7 @@ No login, no user accounts anywhere in app. Spotify just one supported service: 
 Two top-level workspaces:
 
 - **`frontend/`** — PWA (Vite + vanilla ES modules). All npm commands run from here.
-- **`backend/`** — self-hosted resolver stack for Raspberry Pi (Node resolver + nginx + certbot + fail2ban, Docker Compose). See
+- **`backend/`** — self-hosted resolver stack for Raspberry Pi (Node resolver + nginx + cloudflared tunnel, Docker Compose). See
   `backend/README.md`.
 
 ## Architecture

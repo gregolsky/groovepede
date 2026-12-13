@@ -49,8 +49,11 @@ Browser (Origin: https://groovepede.gregolsky.pl)
   │  GET /v1/album?url=…
   │  Header: x-gp-token: <signed token>
   ▼
-nginx on the Pi  (api-groovepede.gregolsky.pl)
-  │  TLS (Let's Encrypt) · per-IP rate limit · fail2ban
+Cloudflare edge  (api-groovepede.gregolsky.pl)
+  │  TLS · path-allowlist rule · AI-bot block · DDoS
+  ▼
+cloudflared → nginx on the Pi  (:8080, internal only)
+  │  per-IP rate limit (real client IP from CF-Connecting-IP)
   ▼
 resolver (node:http)
   ├─ token verify · origin allowlist · host allowlist (→ service slug)
@@ -64,7 +67,7 @@ resolver (node:http)
   │   fetch failure, transient (network/429/5xx) → retryable {_error}
   │   fetch failure, permanent (upstream 404/403/400/…) → 422 {_error:'not-found'}
   │     (remapped to our OWN 422, never the raw upstream status — passing a
-  │     bare 404 through would trip fail2ban's any-404 jail on real users)
+  │     bare 404 through would read as path probing, not a failed paste)
   │   fetch OK but no album found → 422 {_error:'extraction-failed'}, NOT retryable
   ├─ CROSS-LINK: with {artist, title} in hand, query Deezer + Apple search,
   │   plus Spotify search via a cached Client Credentials app token (skip
@@ -118,7 +121,7 @@ returned by the resolver. Failure: `{ "_error": <status> }` for anything
 retryable (network, 429, 5xx passthrough from the upstream fetch);
 `{ "_error": "not-found" }` (HTTP 422) when the upstream itself returned a
 permanent failure (404/403/400/…) — remapped to our own 422 rather than
-passed through, so it can never trip fail2ban's any-404 ban jail;
+passed through, so our own 404 keeps meaning "unknown path on this server";
 `{ "_error": "extraction-failed" }` (HTTP 422) when the fetch itself succeeded
 but no album could be found in the response — neither is retryable.
 
@@ -189,13 +192,14 @@ never built from the pasted URL, so they need no allowlist of their own.
 | Host allowlist (SSRF) | resolver |
 | Per-upstream-fetch timeout (8s) + response size cap (512KB) | resolver |
 | Per-IP rate limit (`limit_req`) | nginx |
-| Ban on repeated 404s / blocked UAs | fail2ban |
+| Block every path except `/v1/…`, `/healthz`, `/robots.txt`; AI bots | Cloudflare |
+| No inbound ports (outbound-only tunnel) | cloudflared |
 
 **Token caveat:** `VITE_GP_PRIVATE_KEY` ships in the public PWA bundle, so a
 determined attacker can mint valid tokens. It is a stronger deterrent than a
 static shared secret, not airtight auth — tokens sniffed from the wire expire in
 5 minutes and are bound to one URL. The hard limits are nginx's rate limit and
-fail2ban.
+Cloudflare's rules.
 
 **What CORS does and doesn't do here:** it is browser-enforced. It stops another
 *website* from reading a response in the user's browser; it does not stop a
@@ -239,11 +243,11 @@ backend/
 │                          per-service extraction, cross-linking, artist lookup
 ├── server.mjs           — node:http + node:sqlite adapter around the core
 ├── Dockerfile           — arm64 image (Node 22, --experimental-sqlite)
-├── docker-compose.yml   — resolver + nginx + certbot + fail2ban
+├── docker-compose.yml   — resolver + nginx + tunnel (cloudflared)
 ├── deploy.sh            — push-deploy from a dev machine over SSH
-├── deploy-local.sh      — the on-Pi half (cert backup, guard, build, health check)
+├── deploy-local.sh      — the on-Pi half (build, health check)
 ├── ansible/             — pull-deploy triggered via ntfy.sh
-├── nginx/, fail2ban/    — TLS termination, rate limiting, ban rules
+├── nginx/               — rate limiting, AI-crawler block, robots.txt
 └── Makefile             — keygen
 ```
 

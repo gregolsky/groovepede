@@ -93,9 +93,8 @@ async function signedJsonEndpoint({ method, origin, token, cache, logger, route,
  *   - network/timeout → 503, retryable by the client
  *   - upstream 429/5xx → passed through, retryable
  *   - any other upstream status (404/403/400/…) → our own 400 not-found. Never
- *     the raw upstream status: a bare 404 would trip fail2ban's gp-scanner jail
- *     (3 × 404 → 24h ban), which exists to catch scanners hitting unknown paths
- *     on OUR server, not users whose pasted link happens to 404 upstream.
+ *     the raw upstream status: our 404 means "unknown path on THIS server"
+ *     (scanners), not a user whose pasted link happens to 404 upstream.
  */
 function upstreamFailure(err, logger, logFields) {
   const status = err.status;
@@ -356,7 +355,7 @@ async function computeTracks({ albumId, fetchImpl, logger }) {
   // not-found — indistinguishable from "this album genuinely has no tracks".
   // Permanent failures answer 400, the same as /v1/album: the client treats
   // every non-2xx here alike, and one status per meaning across endpoints is
-  // one less thing to keep in sync (fail2ban only bans 404s, never these).
+  // one less thing to keep in sync.
   let text;
   try {
     text = await fetchUpstream(`${DEEZER_BASE}/album/${albumId}`, fetchImpl);

@@ -24,8 +24,7 @@ map $request_uri $gp_log_uri {
     default                          $request_uri;
 }
 
-# The stock `main` format with only the request field changed. fail2ban's
-# filters parse this line (fail2ban/filter.d/), so keep the field layout.
+# The stock `main` format with only the request field changed.
 log_format gp_main '$remote_addr - $remote_user [$time_local] "$request_method $gp_log_uri $server_protocol" '
                    '$status $body_bytes_sent "$http_referer" "$http_user_agent" "$http_x_forwarded_for"';
 
@@ -33,21 +32,21 @@ log_format gp_main '$remote_addr - $remote_user [$time_local] "$request_method $
 # into conf.d/, included inside the http block, where the stock nginx.conf has
 # already declared `access_log /var/log/nginx/access.log main;`. access_log
 # directives at the same level are cumulative, so one added here would write
-# every request twice (fail2ban then banned at half its maxretry), and the
-# `main` line would still log full query strings. A server-level access_log
-# replaces everything inherited instead. These two servers are the only ones
-# on :80/:443 (the stock default.conf is deleted at start), so every request
-# is logged by exactly one of them, to the file fail2ban tails
-# (./data/nginx-logs, bind-mounted). Never also to stdout: Docker's log limit
+# every request twice, and the `main` line would still log full query
+# strings. A server-level access_log replaces everything inherited instead.
+# The server below is the only one (the stock default.conf is deleted at
+# start), so every request is logged once, to ./data/nginx-logs
+# (bind-mounted). Never also to stdout: Docker's log limit
 # is by size, so client IPs there would outlive the 30-day retention.
 
 # ── AI / LLM training crawlers ──────────────────────────────────────────────
 # Matched on User-Agent and dropped with 444 (close connection, no response) —
-# cheaper than 403 and gives fail2ban a distinct status code to filter on.
+# cheaper than 403. Cloudflare's "Block AI bots" setting does the same at the
+# edge; this stays as a second layer.
 #
 # Honest caveat: User-Agent is trivially spoofable, so this only stops crawlers
-# that self-identify. It does nothing about the l9scan/leakix-style scanners in
-# the logs, which don't announce themselves — that's what fail2ban is for.
+# that self-identify. Path probing by scanners is blocked at Cloudflare by a
+# custom rule that allows only /v1/, /healthz and /robots.txt.
 map $http_user_agent $gp_blocked_bot {
     default                 0;
     "~*GPTBot"              1;
@@ -70,48 +69,22 @@ map $http_user_agent $gp_blocked_bot {
     "~*Meta-ExternalAgent"  1;
 }
 
-# ── HTTP :80 — ACME HTTP-01 challenge + redirect to HTTPS ───────────────────
+# ── :8080 — proxy to the resolver, reached only through the tunnel ─────────
 server {
-    listen 80;
-    listen [::]:80;
-    server_name ${DOMAIN};
-
-    access_log /var/log/nginx/access.log gp_main;
-
-    # Let's Encrypt webroot challenge (served by certbot's shared volume).
-    location /.well-known/acme-challenge/ {
-        root /var/www/certbot;
-    }
-
-    location / {
-        return 301 https://$host$request_uri;
-    }
-}
-
-# ── HTTPS :443 — TLS termination + proxy to the resolver ────────────────────
-server {
-    listen 443 ssl;
-    listen [::]:443 ssl;
-    # Cloudflare Tunnel: cloudflared (docker-compose.yml, `tunnel` profile)
-    # connects here over plain HTTP; TLS ends at Cloudflare's edge. Not
-    # published on the host — reachable only on the compose `tunnel` network.
+    # cloudflared (docker-compose.yml) connects here over plain HTTP; TLS ends
+    # at Cloudflare's edge. Not published on the host — reachable only on the
+    # compose `tunnel` network.
     listen 8080;
-    http2 on;
     server_name ${DOMAIN};
 
     # Through the tunnel every request comes from cloudflared, so take the
     # client IP from Cloudflare's header — but only when the connection is
     # from cloudflared's fixed address, so a direct client can't forge it.
-    # limit_req, the access log and fail2ban then all see the real client.
+    # limit_req and the access log then see the real client.
     set_real_ip_from 172.31.253.2;
     real_ip_header   CF-Connecting-IP;
 
     access_log /var/log/nginx/access.log gp_main;
-
-    ssl_certificate     /etc/letsencrypt/live/${DOMAIN}/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/${DOMAIN}/privkey.pem;
-    ssl_protocols       TLSv1.2 TLSv1.3;
-    ssl_prefer_server_ciphers off;
 
     # API only, so no CSP or frame headers. Never add_header inside a location
     # below: one there would silently drop both of these for that location.
@@ -165,8 +138,8 @@ server {
     # CT logs, never linked from anywhere) is exactly what put it in Search
     # Console's coverage report as a 404. Answering robots.txt here, directly
     # from nginx rather than proxying it to the resolver, means a compliant
-    # crawler learns not to bother BEFORE it produces a 404 that (a) shows up
-    # in GSC and (b) counts toward gp-scanner's ban threshold below.
+    # crawler learns not to bother BEFORE it produces a 404 that shows up
+    # in GSC.
     location = /robots.txt {
         default_type text/plain;
         return 200 "User-agent: *\nDisallow: /\n";
@@ -174,8 +147,6 @@ server {
 
     location / {
         # Drop self-identifying AI crawlers before any proxying happens.
-        # Deliberately NOT in the :80 server — that block must keep serving
-        # /.well-known/acme-challenge/ unconditionally or renewal breaks.
         if ($gp_blocked_bot) { return 444; }
 
         limit_req zone=gp_rl burst=${RATE_LIMIT_BURST} nodelay;
