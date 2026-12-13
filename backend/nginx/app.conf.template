@@ -92,8 +92,19 @@ server {
 server {
     listen 443 ssl;
     listen [::]:443 ssl;
+    # Cloudflare Tunnel: cloudflared (docker-compose.yml, `tunnel` profile)
+    # connects here over plain HTTP; TLS ends at Cloudflare's edge. Not
+    # published on the host — reachable only on the compose `tunnel` network.
+    listen 8080;
     http2 on;
     server_name ${DOMAIN};
+
+    # Through the tunnel every request comes from cloudflared, so take the
+    # client IP from Cloudflare's header — but only when the connection is
+    # from cloudflared's fixed address, so a direct client can't forge it.
+    # limit_req, the access log and fail2ban then all see the real client.
+    set_real_ip_from 172.31.253.2;
+    real_ip_header   CF-Connecting-IP;
 
     access_log /var/log/nginx/access.log gp_main;
 

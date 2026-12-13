@@ -157,6 +157,24 @@ Because Let's Encrypt HTTP-01 validates on public **:80** and browsers expect **
 your router must forward public `80 → HTTP_PORT` and `443 → HTTPS_PORT`. (The PWA's
 `RESOLVER_BASE` stays `https://$DOMAIN` with no port — the router handles the mapping.)
 
+### Cloudflare Tunnel (no open ports)
+
+Instead of port forwarding, the `tunnel` service can carry traffic over an outbound
+connection to Cloudflare:
+
+1. Cloudflare dashboard → create a tunnel (cloudflared). Delete any existing DNS record
+   for `$DOMAIN`, then add the route `$DOMAIN` → `http://nginx:8080`.
+2. On the Pi, add `COMPOSE_PROFILES=tunnel` and `TUNNEL_TOKEN=…` to `.env` (the token is a
+   secret; it never goes in the repo) and `docker compose up -d`.
+3. Once `https://$DOMAIN/healthz` answers through Cloudflare, remove the router's port
+   forwards.
+
+nginx listens on `:8080` (plain HTTP, not published on the host) for cloudflared, and takes
+the client IP from `CF-Connecting-IP` only when the connection comes from cloudflared's fixed
+address (`172.31.253.2`), so rate limits and logs keep seeing real clients. With the ports
+closed, Let's Encrypt renewal (HTTP-01 on :80) and fail2ban's host-firewall bans no longer
+apply to tunnel traffic; Cloudflare's edge certificate and security rules take their place.
+
 ## Point the PWA at your Pi
 
 Build the PWA with `RESOLVER_BASE` set to your Pi's hostname instead of the AWS edge.
