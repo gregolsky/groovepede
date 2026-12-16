@@ -1,15 +1,14 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 vi.mock('../infra/api.js', () => ({
-  fetchLastfmArtist: vi.fn(),
-  fetchArtistImage:  vi.fn(),
-  fetchAlbumTracks:  vi.fn(),
+  fetchArtistInfo:  vi.fn(),
+  fetchAlbumTracks: vi.fn(),
 }));
 
-const { fetchLastfmArtist, fetchArtistImage, fetchAlbumTracks } = await import('../infra/api.js');
+const { fetchArtistInfo, fetchAlbumTracks } = await import('../infra/api.js');
 const { albumDetails, loadAlbumDetails, retryTracklist, forgetAlbumDetails } = await import('./album-details.js');
 
-const ARTIST_INFO = { bio: 'b', similar: [], tags: [], lastfmUrl: null };
+const ARTIST_INFO = { bio: 'b', similar: [], tags: [], image: 'https://img/x.jpg' };
 const FAILED = Object.freeze({ _error: 'network' });
 let n = 0;
 // A fresh artist + album per test: the caches are session-lifetime module state.
@@ -18,8 +17,7 @@ const withDeezer = () => album({ links: { deezer: { url: 'https://www.deezer.com
 
 beforeEach(() => {
   vi.clearAllMocks();
-  fetchLastfmArtist.mockResolvedValue(ARTIST_INFO);
-  fetchArtistImage.mockResolvedValue(null);
+  fetchArtistInfo.mockResolvedValue(ARTIST_INFO);
   fetchAlbumTracks.mockResolvedValue([{ number: 1, name: 'Airbag' }]);
 });
 
@@ -31,7 +29,9 @@ describe('loadAlbumDetails', () => {
     const { artistCache, trackCache } = albumDetails();
     expect(artistCache[a.artist]).toMatchObject(ARTIST_INFO);
     expect(trackCache[a.id]).toEqual([{ number: 1, name: 'Airbag' }]);
+    expect(fetchArtistInfo).toHaveBeenCalledWith(a);
     expect(fetchAlbumTracks).toHaveBeenCalledWith('302127');
+    expect(onChange).toHaveBeenCalledOnce();
     expect(onChange).toHaveBeenCalledWith(a.id);
   });
 
@@ -44,11 +44,11 @@ describe('loadAlbumDetails', () => {
 
   it('does not cache a failed artist lookup, so the next load retries it', async () => {
     const a = album();
-    fetchLastfmArtist.mockResolvedValueOnce(FAILED);
+    fetchArtistInfo.mockResolvedValueOnce(FAILED);
     await loadAlbumDetails(a, () => {});
     expect(albumDetails().artistCache[a.artist]).toBeUndefined();
     await loadAlbumDetails(a, () => {});
-    expect(fetchLastfmArtist).toHaveBeenCalledTimes(2);
+    expect(fetchArtistInfo).toHaveBeenCalledTimes(2);
   });
 
   it('retries a failed tracklist on the next load, but never a successful (even empty) one', async () => {
@@ -59,15 +59,6 @@ describe('loadAlbumDetails', () => {
     await loadAlbumDetails(a, () => {});
     expect(fetchAlbumTracks).toHaveBeenCalledTimes(2);
     expect(albumDetails().trackCache[a.id]).toEqual([]);
-  });
-
-  it('adds the artist photo when one turns up', async () => {
-    const a = album();
-    fetchArtistImage.mockResolvedValueOnce('https://img/x.jpg');
-    const onChange = vi.fn();
-    await loadAlbumDetails(a, onChange);
-    expect(albumDetails().artistCache[a.artist].image).toBe('https://img/x.jpg');
-    expect(onChange).toHaveBeenCalledTimes(2); // Last.fm data, then the photo
   });
 });
 

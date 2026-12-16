@@ -1,14 +1,14 @@
 /**
  * What the explore card shows beyond the stored record — the artist's
- * Last.fm bio/similar/tags and photo, and the album's tracklist — fetched on
+ * bio/similar/tags and photo, and the album's tracklist — fetched on
  * demand and kept for the session. No DOM: `onChange(albumId)` says new data
  * for that album arrived, and the caller decides whether to rerender.
  */
-import { fetchLastfmArtist, fetchArtistImage, fetchAlbumTracks } from '../infra/api.js';
+import { fetchArtistInfo, fetchAlbumTracks } from '../infra/api.js';
 import { isApiError } from '../lib/api-error.js';
 import { deezerAlbumId } from '../domain/albums.js';
 
-const artistInfo = {}; // artist name → { bio, similar, tags, lastfmUrl, image }
+const artistInfo = {}; // artist name → { bio, similar, tags, image }
 const tracklists = {}; // album id    → tracks[] | ApiError (failed: retry-eligible)
 
 /** The session caches, for the renderer: never-fetched entries are absent. */
@@ -28,7 +28,7 @@ export function albumDetails() {
 export async function loadAlbumDetails(album, onChange) {
   const { artist, id } = album;
   const deezerId    = deezerAlbumId(album);
-  const needsLastfm = !artistInfo[artist];
+  const needsArtist = !artistInfo[artist];
   const needsTracks = deezerId && (tracklists[id] === undefined || isApiError(tracklists[id]));
   // No Deezer link → no tracklist to fetch; mark empty so the card shows no
   // tracklist instead of a perpetual "Loading tracks…".
@@ -36,23 +36,15 @@ export async function loadAlbumDetails(album, onChange) {
 
   const fetches = [];
   // On failure, leave artistInfo[artist] unset rather than caching the
-  // ApiError — needsLastfm above then retries on the next explore open.
-  if (needsLastfm) fetches.push(fetchLastfmArtist(artist).then(d => {
-    if (!isApiError(d)) artistInfo[artist] = { ...artistInfo[artist], ...d };
+  // ApiError — needsArtist above then retries on the next explore open.
+  if (needsArtist) fetches.push(fetchArtistInfo(album).then(d => {
+    if (!isApiError(d)) artistInfo[artist] = d;
   }));
   if (needsTracks) fetches.push(fetchAlbumTracks(deezerId).then(t => { tracklists[id] = t; }));
 
   if (fetches.length) {
     await Promise.all(fetches);
     onChange(id);
-  }
-
-  if (!artistInfo[artist]?.image) {
-    const image = await fetchArtistImage(album);
-    if (typeof image === 'string') {
-      artistInfo[artist] = { ...artistInfo[artist], image };
-      onChange(id);
-    }
   }
 }
 

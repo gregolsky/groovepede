@@ -110,10 +110,10 @@ const YEAR_ONLY = /^\d{4}s?$/;
 const TAG_RECHECK_MS = 30 * 24 * 60 * 60 * 1000;
 
 /**
- * Whether boot should (re-)run Last.fm enrichment for this album: it has no
- * genre tags yet, and Last.fm hasn't been asked about it in the last 30 days.
- * Without the second condition, every album Last.fm knows nothing about cost
- * three-plus throttled lookups on every single app launch.
+ * Whether boot should (re-)run genre enrichment for this album: it has no
+ * genre tags yet, and the tag sources haven't been asked about it in the last
+ * 30 days. Without the second condition, every album they know nothing about
+ * would cost throttled lookups on every single app launch.
  * `tagsCheckedAt` can come from an imported backup — an unparseable value
  * just counts as never checked.
  */

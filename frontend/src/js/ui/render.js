@@ -8,13 +8,6 @@ import { html, raw } from '../lib/html.js';
 // are escaped unless they're html``/raw() fragments themselves (see html.js).
 // Never build markup with a plain template literal here.
 
-// Last.fm icon — stylised "lfm" scrobble mark
-function lastfmIcon(w, h) {
-  return html`<svg width="${w}" height="${h}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-    <path d="M11.07 15.73l-.7-1.9s-1.14 1.27-2.84 1.27c-1.5 0-2.57-1.31-2.57-3.4 0-2.68 1.35-3.64 2.68-3.64 1.92 0 2.52 1.24 3.04 2.84l.7 2.12c.7 2.12 2.02 3.82 5.8 3.82 2.72 0 4.56-1.68 4.56-3.84 0-2.24-1.28-3.4-3.68-3.96l-1.12-.24c-1.24-.28-1.6-.76-1.6-1.56 0-.92.72-1.46 1.88-1.46 1.28 0 1.96.48 2.08 1.64l2.66-.32c-.24-2.32-1.8-3.28-4.6-3.28-2.4 0-4.48 1.12-4.48 3.76 0 1.8.88 2.96 3.08 3.48l1.2.28c1.44.32 2.08.88 2.08 1.88 0 1.12-.96 1.76-2.28 1.76-2.2 0-3.08-1.16-3.6-2.72l-.72-2.12C11.67 8.17 10.23 6.5 7.15 6.5 3.87 6.5 2 8.9 2 11.73c0 2.68 1.44 5.32 5.27 5.32 2.16 0 3.8-1.32 3.8-1.32z"/>
-  </svg>`;
-}
-
 const CHECKMARK_SVG = raw(`<svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1.5,6 4.5,9 10.5,3"/></svg>`);
 const LISTEN_SVG    = raw(`<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>`);
 const X_SVG         = raw(`<svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><line x1="2" y1="2" x2="8" y2="8"/><line x1="8" y1="2" x2="2" y2="8"/></svg>`);
@@ -522,11 +515,9 @@ function renderExploreCard(album, cached, tracks, index, total, prefService, ref
   const image     = cached?.image   || null;
   const bio       = cached?.bio     || '';
   const tags      = cached?.tags    || [];
-  // Last.fm-supplied links: only http(s) ever becomes an href.
+  // Upstream-supplied links: only http(s) ever becomes an href.
   const similar   = (cached?.similar || []).filter(a => isWebUrl(a?.url));
-  const lastfmUrl = isWebUrl(cached?.lastfmUrl) ? cached.lastfmUrl : null;
 
-  const lastfmLink = lastfmUrl && html`<a class="explore-link explore-link--lastfm" href="${lastfmUrl}" target="_blank" title="${`${album.artist || 'This artist'} on Last.fm — where the genre tags come from`}">${lastfmIcon(12, 12)} Last.fm</a>`;
 
   return html`
     <div class="explore">
@@ -562,9 +553,6 @@ function renderExploreCard(album, cached, tracks, index, total, prefService, ref
           <div class="explore-artist-info">
             <h2 class="explore-artist-name">${album.artist || ''}</h2>
             ${tags.length > 0 && html`<div class="explore-tags">${tags.map(t => html`<span class="tag genre">${t}</span>`)}</div>`}
-            <div class="explore-links">
-              ${lastfmLink}
-            </div>
           </div>
         </div>
         ${bio && html`<p class="explore-bio">${bio}</p>`}

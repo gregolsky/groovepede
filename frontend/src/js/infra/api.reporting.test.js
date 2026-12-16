@@ -9,7 +9,7 @@ vi.mock('./beacon.js', () => ({ reportFailure: vi.fn() }));
 
 const { reportFailure } = await import('./beacon.js');
 const {
-  resolveAlbum, resolveAlbumMusicBrainz, fetchLastfmAlbum, fetchAudiodbArtistImage,
+  resolveAlbum, resolveAlbumMusicBrainz, fetchAudiodbArtist,
   fetchDeezerArtistData, _setThrottles,
 } = await import('./api.js');
 
@@ -23,7 +23,7 @@ const reported = () => reportFailure.mock.calls.map(([kind, f]) => `${kind} ${f.
 beforeEach(() => {
   vi.restoreAllMocks();
   reportFailure.mockClear();
-  _setThrottles({ resolver: noop(), musicbrainz: noop(), lastfm: noop(), audiodb: noop(), deezer: noop() });
+  _setThrottles({ resolver: noop(), musicbrainz: noop(), audiodb: noop(), deezer: noop() });
 });
 
 describe('resolveAlbum (/v1/album)', () => {
@@ -72,15 +72,9 @@ describe('the touch points that swallow their failures report them first', () =>
     expect(reported()).toEqual([]);
   });
 
-  it('Last.fm: reports a 5xx, naming the method', async () => {
-    respond(500);
-    expect(await fetchLastfmAlbum('A', 'T')).toEqual({ _error: 500 });
-    expect(reported()).toEqual(['api-failed lastfm:album.getinfo 500']);
-  });
-
   it('TheAudioDB: reports a network failure', async () => {
     reject();
-    expect(await fetchAudiodbArtistImage('A')).toEqual({ _error: 'network' });
+    expect(await fetchAudiodbArtist('A')).toEqual({ _error: 'network' });
     expect(reported()).toEqual(['api-failed audiodb:search network']);
   });
 

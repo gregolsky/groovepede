@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { resolveAlbum, parseMbRelease, resolveAlbumMusicBrainz, resolveAlbumResilient, _setThrottles, normalizeAlbumStr, fetchLastfmAlbum, fetchLastfmArtist, fetchAudiodbArtistImage, fetchDeezerArtistData, fetchAlbumTracks, fetchArtistImage, enrichWithLastfm, cleanTags } from './api.js';
+import { resolveAlbum, parseMbRelease, resolveAlbumMusicBrainz, resolveAlbumResilient, _setThrottles, normalizeAlbumStr, fetchAudiodbArtist, audiodbBio, audiodbImage, audiodbTags, fetchDeezerArtistData, fetchAlbumTracks, fetchArtistInfo } from './api.js';
 import { isApiError } from '../lib/api-error.js';
 import { _resetBeaconState } from './beacon.js';
 
@@ -15,7 +15,6 @@ function resetThrottles() {
   _setThrottles({
     resolver:    noopThrottle(),
     musicbrainz: noopThrottle(),
-    lastfm:      noopThrottle(),
     spotify:     noopThrottle(),
     audiodb:     noopThrottle(),
     deezer:      noopThrottle(),
@@ -419,143 +418,77 @@ describe('normalizeAlbumStr', () => {
   });
 });
 
-// ── Last.fm single-element-as-object guard ────────────────────────────────────
-
-describe('fetchLastfmAlbum — Last.fm single-object quirk', () => {
-  beforeEach(() => {
-    vi.restoreAllMocks();
-    resetThrottles();
-  });
-
-  it('extracts tags when Last.fm returns tag as array', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({
-        album: { tags: { tag: [{ name: 'post-rock' }, { name: 'ambient' }] } },
-      }),
-    });
-    const { tags } = await fetchLastfmAlbum('Mogwai', 'Young Team');
-    expect(tags).toContain('post-rock');
-    expect(tags).toContain('ambient');
-  });
-
-  it('extracts tags when Last.fm returns tag as a single object (not array)', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({
-        album: { tags: { tag: { name: 'post-rock' } } },
-      }),
-    });
-    const { tags } = await fetchLastfmAlbum('Mogwai', 'Young Team');
-    expect(tags).toContain('post-rock');
-  });
-
-  it('returns empty tags when tag field is missing', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({ album: { tags: {} } }),
-    });
-    const { tags } = await fetchLastfmAlbum('Unknown', 'Unknown');
-    expect(tags).toEqual([]);
-  });
-});
-
-describe('fetchLastfmArtist — Last.fm single-object quirk', () => {
-  beforeEach(() => {
-    vi.restoreAllMocks();
-    resetThrottles();
-  });
-
-  function mockFetchSequence(responses) {
-    let i = 0;
-    vi.spyOn(globalThis, 'fetch').mockImplementation(() =>
-      Promise.resolve({ ok: true, json: async () => responses[i++] })
-    );
-  }
-
-  it('handles similar artists as array', async () => {
-    mockFetchSequence([
-      { artist: { bio: { content: 'Some bio.' }, url: 'https://last.fm/music/Mogwai', toptags: { tag: [] } } },
-      { similarartists: { artist: [{ name: 'Godspeed', url: 'https://last.fm/music/GY!BE' }, { name: 'Explosions', url: 'https://last.fm/music/EitS' }] } },
-      { toptags: { tag: [] } },
-    ]);
-    const { similar } = await fetchLastfmArtist('Mogwai');
-    expect(similar.length).toBeGreaterThan(0);
-    expect(similar[0].name).toBe('Godspeed');
-  });
-
-  it('handles similar artists as single object (not array)', async () => {
-    mockFetchSequence([
-      { artist: { bio: { content: 'Some bio.' }, url: 'https://last.fm/music/Mogwai', toptags: { tag: [] } } },
-      { similarartists: { artist: { name: 'Godspeed', url: 'https://last.fm/music/GY!BE' } } },
-      { toptags: { tag: [] } },
-    ]);
-    const { similar } = await fetchLastfmArtist('Mogwai');
-    expect(similar).toEqual([{ name: 'Godspeed', url: 'https://last.fm/music/GY!BE' }]);
-  });
-});
-
-// ── cleanTags ───────────────────────────────────────────────────────────────────
-
-// ── enrichWithLastfm ────────────────────────────────────────────────────────────
-
-// ── artist images ─────────────────────────────────────────────────────────────
+// ── artist info ─────────────────────────────────────────────────────────────
 
 const DZ_PIC = 'https://cdn-images.dzcdn.net/images/artist/09bbbb9b4f4cab65db1e69a7d4005aec/1000x1000-000000-80-0-0.jpg';
 const ADB_PIC = 'https://r2.theaudiodb.com/images/media/artist/thumb/blzer-566becc4435d3.jpg';
 
 const okJson = (body) => ({ ok: true, status: 200, json: async () => body });
 
-describe('fetchAudiodbArtistImage', () => {
+describe('fetchAudiodbArtist', () => {
   beforeEach(() => { resetThrottles(); vi.restoreAllMocks(); });
 
-  it('returns the thumb for an exact (normalised) name match', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      okJson({ artists: [{ strArtist: 'Bölzer', strArtistThumb: ADB_PIC }] }));
-    expect(await fetchAudiodbArtistImage('Bolzer')).toBe(ADB_PIC);
-  });
-
-  it('upgrades an http thumb to https (mixed content would be blocked)', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      okJson({ artists: [{ strArtist: 'Bölzer', strArtistThumb: ADB_PIC.replace('https:', 'http:') }] }));
-    expect(await fetchAudiodbArtistImage('Bölzer')).toBe(ADB_PIC);
+  it('returns the record for an exact (normalised) name match', async () => {
+    const rec = { strArtist: 'Bölzer', strArtistThumb: ADB_PIC };
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(okJson({ artists: [rec] }));
+    expect(await fetchAudiodbArtist('Bolzer')).toEqual(rec);
   });
 
   it('rejects a near-miss rather than returning the wrong artist', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       okJson({ artists: [{ strArtist: 'Black Bomb A', strArtistThumb: ADB_PIC }] }));
-    expect(await fetchAudiodbArtistImage('Black Limbo')).toBeNull();
+    expect(await fetchAudiodbArtist('Black Limbo')).toBeNull();
   });
 
   it('does not match a different non-Latin artist', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       okJson({ artists: [{ strArtist: '宇多田ヒカル', strArtistThumb: ADB_PIC }] }));
-    expect(await fetchAudiodbArtistImage('Кино')).toBeNull();
+    expect(await fetchAudiodbArtist('Кино')).toBeNull();
   });
 
   it('never matches a name that folds to nothing', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       okJson({ artists: [{ strArtist: '???', strArtistThumb: ADB_PIC }] }));
-    expect(await fetchAudiodbArtistImage('!!!')).toBeNull();
+    expect(await fetchAudiodbArtist('!!!')).toBeNull();
   });
 
   it('returns null (a real "no artists found") when the API answers with none', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(okJson({ artists: null }));
-    expect(await fetchAudiodbArtistImage('Nobody')).toBeNull();
+    expect(await fetchAudiodbArtist('Nobody')).toBeNull();
   });
 
   it('returns an ApiError, not null, on an HTTP error or network failure', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({ ok: false, status: 500 });
-    expect(isApiError(await fetchAudiodbArtistImage('Nobody'))).toBe(true);
+    expect(isApiError(await fetchAudiodbArtist('Nobody'))).toBe(true);
 
     vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new Error('offline'));
-    expect(isApiError(await fetchAudiodbArtistImage('Nobody'))).toBe(true);
+    expect(isApiError(await fetchAudiodbArtist('Nobody'))).toBe(true);
+  });
+});
+
+describe('TheAudioDB record fields', () => {
+  it('audiodbImage upgrades http to https and treats blanks as no image', () => {
+    expect(audiodbImage({ strArtistThumb: ADB_PIC.replace('https:', 'http:') })).toBe(ADB_PIC);
+    expect(audiodbImage({ strArtistThumb: '', strArtistWideThumb: ADB_PIC })).toBe(ADB_PIC);
+    expect(audiodbImage({ strArtistThumb: '' })).toBeNull();
+    expect(audiodbImage(null)).toBeNull();
   });
 
-  it('returns null when the match has no usable image', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      okJson({ artists: [{ strArtist: 'Ghost', strArtistThumb: '' }] }));
-    expect(await fetchAudiodbArtistImage('Ghost')).toBeNull();
+  it('audiodbBio prefers the English field, strips markup, and caps length at a word boundary', () => {
+    expect(audiodbBio({ strBiographyEN: ' <b>Hi</b> there ', strBiography: 'other' })).toBe('Hi there');
+    expect(audiodbBio({ strBiography: 'Plain.' })).toBe('Plain.');
+    expect(audiodbBio(null)).toBe('');
+    expect(audiodbBio({ strBiography: 42 })).toBe('');
+    const long = audiodbBio({ strBiography: 'word '.repeat(400) });
+    expect(long.length).toBeLessThanOrEqual(901);
+    expect(long.endsWith('word…')).toBe(true);
+  });
+
+  it('audiodbTags splits "A/B" styles, drops junk and the artist\'s own name', () => {
+    expect(audiodbTags({ strGenre: 'Alternative Rock', strStyle: 'Rock/Pop' }, 'Radiohead'))
+      .toEqual(['alternative rock', 'rock', 'pop']);
+    expect(audiodbTags({ strGenre: 'Radiohead', strStyle: null }, 'Radiohead')).toEqual([]);
+    expect(audiodbTags(null, 'X')).toEqual([]);
   });
 });
 
@@ -564,7 +497,7 @@ describe('fetchDeezerArtistData', () => {
 
   it('passes albumId through and returns the resolver image', async () => {
     const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(okJson({ image: DZ_PIC, genres: [] }));
-    expect(await fetchDeezerArtistData('Witch Club Satan', '542142182')).toEqual({ image: DZ_PIC, genres: [] });
+    expect(await fetchDeezerArtistData('Witch Club Satan', '542142182')).toEqual({ image: DZ_PIC, genres: [], related: [] });
     const url = spy.mock.calls[0][0];
     expect(url).toContain('/v1/artist?');
     expect(url).toContain('albumId=542142182');
@@ -579,18 +512,23 @@ describe('fetchDeezerArtistData', () => {
   it('treats a Deezer placeholder as no image', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       okJson({ image: 'https://cdn-images.dzcdn.net/images/artist//1000x1000.jpg', genres: [] }));
-    expect(await fetchDeezerArtistData('Betwixt The Stars', null)).toEqual({ image: null, genres: [] });
+    expect(await fetchDeezerArtistData('Betwixt The Stars', null)).toEqual({ image: null, genres: [], related: [] });
   });
 
   it('passes genres through when present', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(okJson({ image: DZ_PIC, genres: ['Rock', 'Metal'] }));
-    expect(await fetchDeezerArtistData('Witch Club Satan', '542142182')).toEqual({ image: DZ_PIC, genres: ['Rock', 'Metal'] });
+    expect(await fetchDeezerArtistData('Witch Club Satan', '542142182')).toEqual({ image: DZ_PIC, genres: ['Rock', 'Metal'], related: [] });
   });
 
-  it('defaults genres to [] when the resolver response predates the field', async () => {
-    // Simulates a pre-genres cached /v1/artist response (no `genres` key at all).
+  it('defaults genres and related to [] when the resolver response predates the fields', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(okJson({ image: DZ_PIC }));
-    expect(await fetchDeezerArtistData('X', null)).toEqual({ image: DZ_PIC, genres: [] });
+    expect(await fetchDeezerArtistData('X', null)).toEqual({ image: DZ_PIC, genres: [], related: [] });
+  });
+
+  it('passes related artists through', async () => {
+    const related = [{ name: 'Muse', url: 'https://www.deezer.com/artist/9' }];
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(okJson({ image: null, genres: [], related }));
+    expect((await fetchDeezerArtistData('X', null)).related).toEqual(related);
   });
 
   it('surfaces 429 so the throttler can back off', async () => {
@@ -671,58 +609,52 @@ describe('fetchAlbumTracks', () => {
   });
 });
 
-describe('fetchArtistImage', () => {
+describe('fetchArtistInfo', () => {
   beforeEach(() => { resetThrottles(); vi.restoreAllMocks(); });
 
-  it('uses TheAudioDB and never calls the resolver when it hits', async () => {
-    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      okJson({ artists: [{ strArtist: 'Chelsea Wolfe', strArtistThumb: ADB_PIC }] }));
-    expect(await fetchArtistImage({ artist: 'Chelsea Wolfe' })).toBe(ADB_PIC);
-    expect(spy).toHaveBeenCalledTimes(1);
+  /** Answer by host: the two sources are asked in parallel, so call order isn't fixed. */
+  const route = ({ audiodb, resolver }) => vi.spyOn(globalThis, 'fetch').mockImplementation(async url =>
+    String(url).includes('theaudiodb.com') ? audiodb : resolver);
+
+  const RELATED = [{ name: 'Muse', url: 'https://www.deezer.com/artist/9' }];
+
+  it('takes bio, photo and genres from TheAudioDB, related artists and extra genres from Deezer', async () => {
+    route({
+      audiodb:  okJson({ artists: [{ strArtist: 'Radiohead', strBiographyEN: 'English band.', strArtistThumb: ADB_PIC, strGenre: 'Alternative Rock' }] }),
+      resolver: okJson({ image: DZ_PIC, genres: ['Rock'], related: RELATED }),
+    });
+    expect(await fetchArtistInfo({ artist: 'Radiohead' })).toEqual({
+      bio: 'English band.', image: ADB_PIC, tags: ['alternative rock', 'rock'], similar: RELATED,
+    });
   });
 
-  it('falls back to the Deezer resolver when TheAudioDB misses', async () => {
-    const spy = vi.spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce(okJson({ artists: [] }))
-      .mockResolvedValueOnce(okJson({ image: DZ_PIC }));
-    expect(await fetchArtistImage({ artist: 'Hamulec' })).toBe(DZ_PIC);
-    expect(spy).toHaveBeenCalledTimes(2);
+  it('falls back to the Deezer photo when TheAudioDB has none', async () => {
+    route({ audiodb: okJson({ artists: [] }), resolver: okJson({ image: DZ_PIC }) });
+    expect(await fetchArtistInfo({ artist: 'Hamulec' })).toEqual({ bio: '', image: DZ_PIC, tags: [], similar: [] });
   });
 
-  it('uses only the primary artist of a multi-artist credit', async () => {
-    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      okJson({ artists: [{ strArtist: 'Neurosis', strArtistThumb: ADB_PIC }] }));
-    expect(await fetchArtistImage({ artist: 'Neurosis, Jarboe' })).toBe(ADB_PIC);
-    expect(spy.mock.calls[0][0]).toContain('Neurosis');
-    expect(spy.mock.calls[0][0]).not.toContain('Jarboe');
+  it('asks both sources about the primary artist only', async () => {
+    const spy = route({ audiodb: okJson({ artists: [] }), resolver: okJson({}) });
+    await fetchArtistInfo({ artist: 'Neurosis, Jarboe' });
+    const urls = spy.mock.calls.map(c => String(c[0]));
+    expect(urls).toHaveLength(2);
+    expect(urls.every(u => u.includes('Neurosis') && !u.includes('Jarboe'))).toBe(true);
   });
 
-  it('returns null when both sources miss', async () => {
-    vi.spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce(okJson({ artists: [] }))
-      .mockResolvedValueOnce(okJson({ image: null }));
-    expect(await fetchArtistImage({ artist: 'Betwixt The Stars' })).toBeNull();
-  });
-
-  it('returns null without any network call when the album has no artist', async () => {
+  it('returns an empty result without any network call when the album has no artist', async () => {
     const spy = vi.spyOn(globalThis, 'fetch');
-    expect(await fetchArtistImage({ artist: '' })).toBeNull();
-    expect(await fetchArtistImage({})).toBeNull();
+    expect(await fetchArtistInfo({ artist: '' })).toEqual({ bio: '', image: null, tags: [], similar: [] });
     expect(spy).not.toHaveBeenCalled();
   });
 
-  it('does not return a 429 marker object as if it were an image url', async () => {
-    vi.spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce(okJson({ artists: [] }))
-      .mockResolvedValueOnce({ ok: false, status: 429, headers: { get: () => null } });
-    expect(await fetchArtistImage({ artist: 'X' })).toBeNull();
+  it('keeps what one source gave when the other fails', async () => {
+    route({ audiodb: okJson({ artists: [{ strArtist: 'X', strBiography: 'Bio.' }] }), resolver: { ok: false, status: 503 } });
+    expect(await fetchArtistInfo({ artist: 'X' })).toEqual({ bio: 'Bio.', image: null, tags: [], similar: [] });
   });
 
-  it('surfaces an ApiError only when BOTH sources fail to run, not when either just finds no image', async () => {
-    vi.spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce({ ok: false, status: 500 })
-      .mockResolvedValueOnce({ ok: false, status: 503 });
-    expect(isApiError(await fetchArtistImage({ artist: 'X' }))).toBe(true);
+  it('surfaces an ApiError only when BOTH sources fail to run', async () => {
+    route({ audiodb: { ok: false, status: 500 }, resolver: { ok: false, status: 503 } });
+    expect(isApiError(await fetchArtistInfo({ artist: 'X' }))).toBe(true);
   });
 });
 
@@ -745,6 +677,6 @@ describe('isApiError', () => {
     expect(isApiError([])).toBe(false);
     expect(isApiError('')).toBe(false);
     expect(isApiError(0)).toBe(false);
-    expect(isApiError({ bio: '', similar: [], tags: [], lastfmUrl: null })).toBe(false);
+    expect(isApiError({ bio: '', similar: [], tags: [], image: null })).toBe(false);
   });
 });

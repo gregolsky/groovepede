@@ -7,7 +7,7 @@ import { reportFailure } from '../infra/beacon.js';
 import { parseBackup } from '../domain/backup.js';
 import { exportBackup, replaceQueue } from '../services/queue.js';
 import { resolvePending, hasPendingAlbums } from '../services/pending.js';
-import { enrichWithLastfm } from '../services/enrich.js';
+import { enrichTags } from '../services/enrich.js';
 import { ui, setUi, rerender } from './state.js';
 
 export function openProfile() {
@@ -82,7 +82,7 @@ export function copyFailedLinks() {
 export async function resolvePendingAlbums({ summarize = false } = {}) {
   const result = await resolvePending({
     onProgress: importProgress => setUi({ importProgress }),
-    onAdded:    rec => enrichWithLastfm(rec.id, rec.artist, rec.title, rerender),
+    onAdded:    rec => enrichTags(rec.id, rec.artist, rerender),
   });
   if (result && summarize) setUi({ importSummary: result });
 }

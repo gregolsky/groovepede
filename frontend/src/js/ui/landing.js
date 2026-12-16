@@ -55,7 +55,7 @@ export function renderLanding(addSection) {
           </div>
           <div class="landing-feature-body">
             <h3>Auto-tagged genres</h3>
-            <p>Every album is enriched with genre tags from Last.fm. Filter your queue by mood or style at a glance.</p>
+            <p>Every album is enriched with genre tags from Deezer and TheAudioDB. Filter your queue by mood or style at a glance.</p>
           </div>
         </div>
         <div class="landing-feature">

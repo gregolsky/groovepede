@@ -71,10 +71,8 @@ export async function stubExternals(context, { resolver = makeAlbumResponse() } 
       ? route.fulfill({ status: 200, contentType: 'image/png', body: PIXEL_PNG })
       : route.abort());
 
-  // Artist images (browser-direct) — "no such artist".
+  // Artist bio / photo / genres (browser-direct) — "no such artist".
   await context.route('https://www.theaudiodb.com/**', route => route.fulfill(json({ artists: null })));
-  // Last.fm tags / artist info — empty payload, no tags applied.
-  await context.route('https://ws.audioscrobbler.com/**', route => route.fulfill(json({})));
   // MusicBrainz is only reached as the resolver's fallback; 404 = "no match".
   await context.route('https://musicbrainz.org/**', route => route.fulfill(json({}, 404)));
 

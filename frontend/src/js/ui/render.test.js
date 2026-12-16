@@ -159,7 +159,7 @@ describe('artistInitials', () => {
 
 // ── renderApp: every interpolated value is escaped ────────────────────────────
 // Records reach the renderer from imported backup files (user-supplied JSON)
-// and Last.fm crowd tags, so no field can be assumed to be plain text.
+// and third-party APIs (TheAudioDB, Deezer), so no field can be assumed to be plain text.
 
 describe('renderApp escaping', () => {
   const PAYLOAD = '<svg onload=alert(1)>';

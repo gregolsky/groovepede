@@ -226,12 +226,25 @@ export function isBlankArtistImage(url) {
  * Deezer's search is fuzzy — "Black Limbo" returns "Black Bomb A" as the top
  * hit — and showing the wrong artist's face is worse than showing none.
  */
-export function pickArtistImage(candidates, name) {
+export function pickArtist(candidates, name) {
   const want = normalizeArtist(name);
   if (!want) return null;
-  const match = (candidates || []).find(c => normalizeArtist(c?.name) === want);
+  return (candidates || []).find(c => normalizeArtist(c?.name) === want) || null;
+}
+
+/** The image of pickArtist's match, or null. */
+export function pickArtistImage(candidates, name) {
+  const match = pickArtist(candidates, name);
   const pic = match?.picture_xl || match?.picture_big || null;
   return isBlankArtistImage(pic) ? null : pic;
+}
+
+/** Deezer /artist/{id}/related → [{ name, url }], only well-formed entries. */
+export function parseRelated(data) {
+  return (data?.data || [])
+    .filter(a => typeof a?.name === 'string' && a.name && Number.isInteger(a?.id))
+    .slice(0, 6)
+    .map(a => ({ name: a.name, url: `https://www.deezer.com/artist/${a.id}` }));
 }
 
 /**
@@ -241,10 +254,11 @@ export function pickArtistImage(candidates, name) {
  * A name that folds to '' (all punctuation) keys on its raw lowercase form
  * instead, so such names can't all share one entry. v2: v1 keys were
  * name-only, and every non-Latin artist once shared the key `artist:`.
+ * v3: bodies gained `related`; v2 entries lack it.
  */
 export function artistCacheKey(name, albumId) {
   const who = normalizeArtist(name) || String(name).trim().toLowerCase();
-  return `artist:v2:${who}|${albumId || ''}`;
+  return `artist:v3:${who}|${albumId || ''}`;
 }
 
 /**
@@ -257,7 +271,7 @@ export function artistCacheKey(name, albumId) {
  *   2. otherwise → /search/artist → strict normalised-name match.
  *
  * @returns {Promise<{statusCode:number, headers:object, body:any}>}
- *          body is `{ image: string|null }`.
+ *          body is `{ image: string|null, genres: string[], related: {name,url}[] }`.
  */
 export async function artistRequest({ method, origin, name, albumId, token, cache, fetchImpl = fetch, logger = NOOP_LOGGER }) {
   return signedJsonEndpoint({
@@ -277,8 +291,9 @@ export async function artistRequest({ method, origin, name, albumId, token, cach
 }
 
 async function computeArtist({ name, albumId, fetchImpl, logger }) {
-  let image  = null;
-  let genres = [];
+  let image    = null;
+  let genres   = [];
+  let artistId = null;
 
   // Stage 1 — exact, via the Deezer album id. Genres ride along for free:
   // this is the same /album/{id} response already being fetched for the
@@ -292,6 +307,7 @@ async function computeArtist({ name, albumId, fetchImpl, logger }) {
       const data = JSON.parse(text);
       const pic  = data?.artist?.picture_xl || data?.artist?.picture_big || null;
       if (!isBlankArtistImage(pic)) image = pic;
+      if (Number.isInteger(data?.artist?.id)) artistId = data.artist.id;
       genres = (data?.genres?.data || []).map(g => g.name).filter(Boolean);
     } catch (err) {
       logger.warn({ route: '/v1/artist', stage: 'albumId-lookup', albumId, err: err.message },
@@ -300,21 +316,35 @@ async function computeArtist({ name, albumId, fetchImpl, logger }) {
   }
 
   // Stage 2 — strict name match.
-  if (!image) {
+  if (!image || !artistId) {
     try {
-      const q    = new URLSearchParams({ q: name, limit: '5' });
-      const text = await fetchUpstream(`${DEEZER_BASE}/search/artist?${q}`, fetchImpl);
-      const data = JSON.parse(text);
-      image = pickArtistImage(data?.data, name);
+      const q     = new URLSearchParams({ q: name, limit: '5' });
+      const text  = await fetchUpstream(`${DEEZER_BASE}/search/artist?${q}`, fetchImpl);
+      const data  = JSON.parse(text);
+      const match = pickArtist(data?.data, name);
+      image ||= pickArtistImage(data?.data, name);
+      if (!artistId && Number.isInteger(match?.id)) artistId = match.id;
     } catch (err) {
       logger.warn({ route: '/v1/artist', stage: 'search', name, err: err.message }, 'deezer search failed');
-      return { status: 503, body: { _error: 'network' } };
+      if (!image) return { status: 503, body: { _error: 'network' } };
+    }
+  }
+
+  // Stage 3 — related artists (replaces Last.fm's artist.getsimilar, which
+  // went Pro-only on 2026-12-01). Non-fatal: the image is still worth caching.
+  let related = [];
+  if (artistId) {
+    try {
+      const text = await fetchUpstream(`${DEEZER_BASE}/artist/${artistId}/related?limit=6`, fetchImpl);
+      related = parseRelated(JSON.parse(text));
+    } catch (err) {
+      logger.warn({ route: '/v1/artist', stage: 'related', artistId, err: err.message }, 'deezer related failed');
     }
   }
 
   // Cached even when there's no image — an artist Deezer doesn't have won't
   // appear next week either, and re-asking on every explore would be waste.
-  return { status: 200, body: { image: image || null, genres }, ttlS: ARTIST_TTL_S };
+  return { status: 200, body: { image: image || null, genres, related }, ttlS: ARTIST_TTL_S };
 }
 
 // ── Tracklists ──────────────────────────────────────────────────────────────

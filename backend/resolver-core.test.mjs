@@ -1065,16 +1065,18 @@ test('artistRequest: albumId path is exact — no search call is made', async ()
   const calls = [];
   const fetchImpl = async (url) => {
     calls.push(url);
-    return okText(JSON.stringify({ artist: { picture_xl: PIC } }));
+    if (url.includes('/related')) return okText(JSON.stringify({ data: [] }));
+    return okText(JSON.stringify({ artist: { id: 7, picture_xl: PIC } }));
   };
   const r = await artistRequest({
     method: 'GET', origin: '', name: 'Witch Club Satan', albumId: '542142182',
     token: artistToken('Witch Club Satan', '542142182'), cache: noCache, fetchImpl,
   });
   assert.equal(r.statusCode, 200);
-  assert.deepEqual(r.body, { image: PIC, genres: [] }); // response has no genres field — defaults to []
-  assert.equal(calls.length, 1);
+  assert.deepEqual(r.body, { image: PIC, genres: [], related: [] }); // response has no genres field — defaults to []
+  assert.equal(calls.length, 2);
   assert.match(calls[0], /\/album\/542142182$/);
+  assert.match(calls[1], /\/artist\/7\/related\?limit=6$/);
 });
 
 test('artistRequest: returns genres from the same Deezer album response used for the image', async () => {
@@ -1086,7 +1088,7 @@ test('artistRequest: returns genres from the same Deezer album response used for
     token: artistToken('Radiohead', '302127'), cache: noCache, fetchImpl,
   });
   assert.equal(r.statusCode, 200);
-  assert.deepEqual(r.body, { image: PIC, genres: ['Rock', 'Alternative'] });
+  assert.deepEqual(r.body, { image: PIC, genres: ['Rock', 'Alternative'], related: [] });
 });
 
 test('artistRequest: falls back to strict search when the album lookup yields nothing (Stage 2 has no genres)', async () => {
@@ -1101,7 +1103,7 @@ test('artistRequest: falls back to strict search when the album lookup yields no
     token: artistToken('Hamulec', '1'), cache: noCache, fetchImpl,
   });
   assert.equal(r.statusCode, 200);
-  assert.deepEqual(r.body, { image: PIC, genres: [] });
+  assert.deepEqual(r.body, { image: PIC, genres: [], related: [] });
   assert.equal(calls.length, 2);
 });
 
@@ -1114,9 +1116,43 @@ test('artistRequest: no match → image null, and the negative is cached (with e
     token: artistToken('Black Limbo'), cache, fetchImpl,
   });
   assert.equal(r.statusCode, 200);
-  assert.deepEqual(r.body, { image: null, genres: [] });
-  assert.equal(putKey, 'artist:v2:black limbo|');
-  assert.deepEqual(putBody, { image: null, genres: [] });
+  assert.deepEqual(r.body, { image: null, genres: [], related: [] });
+  assert.equal(putKey, 'artist:v3:black limbo|');
+  assert.deepEqual(putBody, { image: null, genres: [], related: [] });
+});
+
+test('artistRequest: related artists come from the matched Deezer artist id', async () => {
+  const calls = [];
+  const fetchImpl = async (url) => {
+    calls.push(url);
+    if (url.includes('/related')) return okText(JSON.stringify({ data: [
+      { id: 664, name: 'Jeff Buckley' }, { name: 'no id' }, { id: 5, name: '' }, { id: 9, name: 'Muse' },
+    ] }));
+    return okText(JSON.stringify({ data: [{ id: 399, name: 'Radiohead', picture_xl: PIC }] }));
+  };
+  const r = await artistRequest({
+    method: 'GET', origin: '', name: 'Radiohead', albumId: '',
+    token: artistToken('Radiohead'), cache: noCache, fetchImpl,
+  });
+  assert.equal(r.statusCode, 200);
+  assert.deepEqual(r.body.related, [
+    { name: 'Jeff Buckley', url: 'https://www.deezer.com/artist/664' },
+    { name: 'Muse', url: 'https://www.deezer.com/artist/9' },
+  ]);
+  assert.match(calls[1], /\/artist\/399\/related/);
+});
+
+test('artistRequest: a failed related lookup still returns (and caches) the image', async () => {
+  const fetchImpl = async (url) => {
+    if (url.includes('/related')) throw new Error('boom');
+    return okText(JSON.stringify({ artist: { id: 7, picture_xl: PIC } }));
+  };
+  const r = await artistRequest({
+    method: 'GET', origin: '', name: 'X', albumId: '1',
+    token: artistToken('X', '1'), cache: noCache, fetchImpl,
+  });
+  assert.equal(r.statusCode, 200);
+  assert.deepEqual(r.body, { image: PIC, genres: [], related: [] });
 });
 
 // ── Tracklists ──────────────────────────────────────────────────────────────

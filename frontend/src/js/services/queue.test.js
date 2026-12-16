@@ -2,11 +2,11 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 vi.mock('../infra/api.js', () => ({ resolveAlbumResilient: vi.fn() }));
 vi.mock('../infra/beacon.js', () => ({ reportFailure: vi.fn() }));
-vi.mock('./enrich.js', () => ({ enrichWithLastfm: vi.fn() }));
+vi.mock('./enrich.js', () => ({ enrichTags: vi.fn() }));
 
 const { resolveAlbumResilient } = await import('../infra/api.js');
 const { reportFailure } = await import('../infra/beacon.js');
-const { enrichWithLastfm } = await import('./enrich.js');
+const { enrichTags } = await import('./enrich.js');
 const { addAlbumFromUrl, markListened, refreshAlbum, exportBackup, replaceQueue, findBySourceUrl } = await import('./queue.js');
 const { loadAlbums, saveAlbums, loadDone, saveDone } = await import('../infra/storage.js');
 
@@ -31,7 +31,7 @@ describe('addAlbumFromUrl', () => {
     const outcome = await addAlbumFromUrl(URL_A, 'spotify', 'manual-resolve', onChange);
     expect(outcome.kind).toBe('added');
     expect(loadAlbums().map(a => a.id)).toEqual(['spotify:a']);
-    expect(enrichWithLastfm).toHaveBeenCalledWith('spotify:a', 'A', 'T', onChange);
+    expect(enrichTags).toHaveBeenCalledWith('spotify:a', 'A', onChange);
   });
 
   it('reports an album already queued under the same id as `exists`, saving nothing', async () => {
@@ -39,7 +39,7 @@ describe('addAlbumFromUrl', () => {
     resolveAlbumResilient.mockResolvedValueOnce(record('spotify:a'));
     expect((await addAlbumFromUrl(URL_A, 'spotify', 'share-resolve', onChange)).kind).toBe('exists');
     expect(loadAlbums()).toHaveLength(1);
-    expect(enrichWithLastfm).not.toHaveBeenCalled();
+    expect(enrichTags).not.toHaveBeenCalled();
   });
 
   it('saves a pending stub on a retryable failure — once, however often it is retried', async () => {
@@ -86,7 +86,7 @@ describe('refreshAlbum', () => {
     expect(merged.cover).toBe('https://i/c.jpg');
     expect(merged.tags).toEqual(['rock']);                        // enriched separately, kept
     expect(Object.keys(merged.links)).toEqual(['spotify', 'deezer']);
-    expect(enrichWithLastfm).toHaveBeenCalledOnce();
+    expect(enrichTags).toHaveBeenCalledOnce();
   });
 
   it('reports a permanent failure, but not a transport one (api.js already did)', async () => {

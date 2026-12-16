@@ -121,7 +121,7 @@ test('handleRequest: /v1/artist delegates to artistRequest with parsed params', 
     globalThis.fetch = realFetch;
   }
   assert.equal(res.statusCode, 200);
-  assert.deepEqual(JSON.parse(res.body), { image: null, genres: [] });
+  assert.deepEqual(JSON.parse(res.body), { image: null, genres: [], related: [] });
 });
 
 test('handleRequest: /v1/tracks delegates to tracksRequest with parsed params', async () => {

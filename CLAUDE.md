@@ -46,9 +46,9 @@ Each layer imports only from layers below it. Never `ui/` from `services/`, neve
 - **`ui/share-overlay.js`** — share overlay element (outside `#app`)
 - **`services/queue.js`** — add from link (`addAlbumFromUrl` outcomes `added|exists|pending|failed`), `markListened`, `refreshAlbum`, backup export/replace
 - **`services/album-details.js`** — explore data (artist info/photo, tracklist) session caches; failed fetch stays retry-eligible
-- **`services/enrich.js`** — Last.fm/Deezer genre enrichment (`enrichWithLastfm`, `enrichUntagged` gated by `needsTagEnrichment`)
+- **`services/enrich.js`** — Deezer/TheAudioDB genre enrichment (`enrichTags`, `enrichUntagged` gated by `needsTagEnrichment`)
 - **`services/pending.js`** — retry loop resolving pending stubs, per-stub backoff
-- **`infra/api.js`** — network only: resolver (album extraction + cross-links + tracklists, see `backend/`), MusicBrainz, Last.fm, TheAudioDB. Never touches storage
+- **`infra/api.js`** — network only: resolver (album extraction + cross-links + tracklists + Deezer artist data, see `backend/`), MusicBrainz, TheAudioDB. Never touches storage. (Last.fm dropped: its API went Pro-only 2026-12-01)
 - **`infra/storage.js`** — only localStorage module: queue (frozen cache; `updateAlbums`/`updateAlbum`/`replacePendingStub`), listened count, preferred service
 - **`infra/beacon.js`** — failure beacon → resolver `/v1/log`; **`infra/sign.js`** — ECDSA-P256 `x-gp-token` signing; **`infra/signed-payloads.js`** — per-route signed strings (backend contract test imports it); **`infra/config.js`** — keys, URLs, throttle policy
 - **`domain/albums.js`** — record shape/migration, `canonicalAlbumId`, `filterAlbums`, `mergeRefreshedAlbum`, `needsTagEnrichment`, `deezerAlbumId`
@@ -62,8 +62,8 @@ Each layer imports only from layers below it. Never `ui/` from `services/`, neve
 2. `parseMusicLink()` validates URL, identifies service
 3. `resolveAlbum()` calls resolver, which fetches pasted album page itself, extracts title/artist/cover/year, cross-links Deezer + Apple Music → saved to localStorage as `links: { spotify?, apple?, youtube?, … }` (exact links only; search-link fallbacks for other services built on the fly by `domain/music-services.js`, not stored)
 4. If resolver unreachable (retryable error), pending stub saved, retried on next app open via `resolvePending()`
-5. `enrichWithLastfm()` fires async to fetch Last.fm tags → updates saved album, re-renders
-6. Artist bio/similar artists fetched on-demand via `fetchLastfmArtist()` when user expands a card
+5. `enrichTags()` fires async to fetch Deezer + TheAudioDB genre tags → updates saved album, re-renders
+6. Artist bio/photo/similar artists fetched on-demand via `fetchArtistInfo()` when user expands a card
 7. Listen button opens user's preferred service (configurable in profile; falls back through available links)
 
 ## Development
@@ -86,7 +86,7 @@ Resolver itself needs no API key from client's perspective — see `backend/READ
 ## Conventions
 
 - All rendering is string-based HTML in `ui/render.js`/`ui/landing.js`; other DOM work only in `ui/` controllers (animation classes, focus, file I/O, delegated listeners). No inline handlers — behaviour markup can't carry goes in `ui/actions.js` (e.g. capture-phase landing-image load/error listeners). No CSP is set yet; keep the code CSP-ready
-- Markup in `ui/render.js`/`ui/landing.js` built only with the `html` tagged template (`lib/html.js`): escapes every interpolated value unless it's an `html`/`raw()` fragment. Never plain template literal for markup, never `raw()` on data. Records come from imported backups + Last.fm → never trust any field. Imported records validated at boundary by `sanitizeRecord()` (domain/backup.js); Listen opens only `isSafeLinkUrl()` URLs (domain/music-services.js)
+- Markup in `ui/render.js`/`ui/landing.js` built only with the `html` tagged template (`lib/html.js`): escapes every interpolated value unless it's an `html`/`raw()` fragment. Never plain template literal for markup, never `raw()` on data. Records come from imported backups + third-party APIs → never trust any field. Imported records validated at boundary by `sanitizeRecord()` (domain/backup.js); Listen opens only `isSafeLinkUrl()` URLs (domain/music-services.js)
 - UI state lives in `ui/state.js`: read `ui`, change only via `setUi(patch)` (one rerender per call); `rerender()` rebuilds full UI. Services never rerender themselves — they take an `onChange` callback (`rerender`, or `rerenderIfExploring` for explore data)
 - New user action = a `data-action` in markup + one entry in `ui/actions.js`'s `COMMANDS`
 - Queue changes go through `updateAlbums(fn)` / `updateAlbum(id, fn)` (infra/storage.js) — synchronous read-modify-write. Never `loadAlbums()` → `await` → `saveAlbums()`: stale snapshot undoes changes made during the await

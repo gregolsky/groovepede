@@ -1,15 +1,17 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { enrichWithLastfm } from './enrich.js';
+import { enrichTags } from './enrich.js';
 import { _setThrottles } from '../infra/api.js';
 import { loadAlbums } from '../infra/storage.js';
 
 /** No-op throttles, so pacing never slows or bleeds between tests. */
 const noopThrottle = () => ({ run: fn => fn(), coolingDown: () => false });
 function resetThrottles() {
-  _setThrottles({ resolver: noopThrottle(), musicbrainz: noopThrottle(), lastfm: noopThrottle(), audiodb: noopThrottle(), deezer: noopThrottle() });
+  _setThrottles({ resolver: noopThrottle(), musicbrainz: noopThrottle(), audiodb: noopThrottle(), deezer: noopThrottle() });
 }
 
-describe('enrichWithLastfm', () => {
+const DEEZER_LINK = { deezer: { url: 'https://www.deezer.com/album/302127', nativeUri: null } };
+
+describe('enrichTags', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     resetThrottles();
@@ -22,209 +24,109 @@ describe('enrichWithLastfm', () => {
   });
   afterEach(() => { vi.unstubAllGlobals(); });
 
-  function mockFetchSequence(responses) {
-    let i = 0;
-    vi.spyOn(globalThis, 'fetch').mockImplementation(() =>
-      Promise.resolve({ ok: true, json: async () => responses[i++] })
-    );
+  function seed(...records) {
+    localStorage.setItem('gp_albums', JSON.stringify(records.map(r => ({
+      sourceUrl: 'https://open.spotify.com/album/x', title: 'OK Computer', artist: 'Radiohead',
+      cover: null, year: null, tags: [], addedAt: '2024-01-01T00:00:00.000Z', links: DEEZER_LINK, ...r,
+    }))));
   }
 
-  function seedAlbum(id) {
-    localStorage.setItem('gp_albums', JSON.stringify([{
-      id, sourceUrl: 'https://open.spotify.com/album/x', title: 'OK Computer', artist: 'Radiohead',
-      cover: null, year: null, tags: [], addedAt: '2024-01-01T00:00:00.000Z', links: {},
-    }]));
+  /**
+   * Answer by host — the two sources are asked in parallel. A source given as
+   * a number fails with that status; `onCall` runs before each answer.
+   */
+  function route({ audiodb = { artists: [] }, deezer = { image: null, genres: [] }, onCall } = {}) {
+    return vi.spyOn(globalThis, 'fetch').mockImplementation(async url => {
+      onCall?.(String(url));
+      const body = String(url).includes('theaudiodb.com') ? audiodb : deezer;
+      return typeof body === 'number' ? { ok: false, status: body } : { ok: true, status: 200, json: async () => body };
+    });
   }
+  const adb = (fields) => ({ artists: [{ strArtist: 'Radiohead', ...fields }] });
 
-  it('merges artist tags before album tags, dropping duplicates from the album side', async () => {
-    seedAlbum('album-1');
-    mockFetchSequence([
-      { toptags: { tag: [{ name: 'post-rock', count: 10 }, { name: 'ambient', count: 8 }] } }, // artist.gettoptags
-      { album: { tags: { tag: [{ name: 'ambient' }, { name: 'drone' }] } } },                  // album.getinfo
-    ]);
+  it('puts the album\'s Deezer genres before the artist\'s TheAudioDB genres, without duplicates', async () => {
+    seed({ id: 'album-1' });
+    route({ audiodb: adb({ strGenre: 'Alternative Rock', strStyle: 'Rock/Pop' }), deezer: { genres: ['Rock', 'Alternative'] } });
     const onUpdate = vi.fn();
-    await enrichWithLastfm('album-1', 'Radiohead', 'OK Computer', onUpdate);
-    const album = loadAlbums().find(a => a.id === 'album-1');
-    expect(album.tags).toEqual(['post-rock', 'ambient', 'drone']);
+    await enrichTags('album-1', 'Radiohead', onUpdate);
+    expect(loadAlbums()[0].tags).toEqual(['rock', 'alternative', 'alternative rock', 'pop']);
     expect(onUpdate).toHaveBeenCalledOnce();
   });
 
-  it('preserves the album\'s existing resolver-supplied tags, merging Last.fm tags on top instead of overwriting them', async () => {
-    localStorage.setItem('gp_albums', JSON.stringify([{
-      id: 'album-1', sourceUrl: 'https://open.spotify.com/album/x', title: 'OK Computer', artist: 'Radiohead',
-      cover: null, year: null, tags: ['Alternative'], addedAt: '2024-01-01T00:00:00.000Z', links: {},
-    }]));
-    mockFetchSequence([
-      { toptags: { tag: [{ name: 'post-rock', count: 10 }] } },
-      { album: { tags: { tag: [{ name: 'ambient' }] } } },
-    ]);
-    await enrichWithLastfm('album-1', 'Radiohead', 'OK Computer');
-    const album = loadAlbums().find(a => a.id === 'album-1');
-    expect(album.tags).toEqual(['alternative', 'post-rock', 'ambient']);
-  });
-
-  it('collapses a stored service genre and the same Last.fm tag that differ only in case', async () => {
-    localStorage.setItem('gp_albums', JSON.stringify([{
-      id: 'album-1', sourceUrl: 'https://open.spotify.com/album/x', title: 'OK Computer', artist: 'Radiohead',
-      cover: null, year: null, tags: ['Rock', 'Rap/Hip Hop'], addedAt: '2024-01-01T00:00:00.000Z', links: {},
-    }]));
-    mockFetchSequence([
-      { toptags: { tag: [{ name: 'rock', count: 10 }, { name: 'hip hop', count: 10 }] } },
-      { album: { tags: { tag: [{ name: 'art rock' }] } } },
-    ]);
-    await enrichWithLastfm('album-1', 'Radiohead', 'OK Computer');
-    const album = loadAlbums().find(a => a.id === 'album-1');
-    expect(album.tags).toEqual(['rock', 'hip-hop', 'art rock']);
-  });
-
-  it('does not duplicate an existing resolver-supplied tag that Last.fm also returns', async () => {
-    localStorage.setItem('gp_albums', JSON.stringify([{
-      id: 'album-1', sourceUrl: 'https://open.spotify.com/album/x', title: 'OK Computer', artist: 'Radiohead',
-      cover: null, year: null, tags: ['post-rock'], addedAt: '2024-01-01T00:00:00.000Z', links: {},
-    }]));
-    mockFetchSequence([
-      { toptags: { tag: [{ name: 'post-rock', count: 10 }] } },
-      { album: { tags: { tag: [{ name: 'ambient' }] } } },
-    ]);
-    await enrichWithLastfm('album-1', 'Radiohead', 'OK Computer');
-    const album = loadAlbums().find(a => a.id === 'album-1');
-    expect(album.tags).toEqual(['post-rock', 'ambient']);
+  it('keeps existing resolver-supplied tags first, collapsing case-only duplicates', async () => {
+    seed({ id: 'album-1', tags: ['Rock', 'Post-Rock'] });
+    route({ deezer: { genres: ['rock', 'Electronic'] } });
+    await enrichTags('album-1', 'Radiohead');
+    expect(loadAlbums()[0].tags).toEqual(['rock', 'post-rock', 'electronic']);
   });
 
   it('caps merged tags at 7', async () => {
-    seedAlbum('album-1');
-    mockFetchSequence([
-      { toptags: { tag: [1, 2, 3, 4, 5].map(n => ({ name: `artist-tag-${n}`, count: 10 })) } },
-      { album: { tags: { tag: [1, 2, 3, 4, 5].map(n => ({ name: `album-tag-${n}` })) } } },
-    ]);
-    await enrichWithLastfm('album-1', 'Radiohead', 'OK Computer');
-    const album = loadAlbums().find(a => a.id === 'album-1');
-    expect(album.tags).toHaveLength(7);
-    expect(album.tags).toEqual(['artist-tag-1', 'artist-tag-2', 'artist-tag-3', 'artist-tag-4', 'artist-tag-5', 'album-tag-1', 'album-tag-2']);
+    seed({ id: 'album-1' });
+    route({ deezer: { genres: [1, 2, 3, 4, 5, 6, 7, 8].map(n => `genre-${n}`) } });
+    await enrichTags('album-1', 'Radiohead');
+    expect(loadAlbums()[0].tags).toHaveLength(7);
   });
 
-  it('falls back to similar-artist tags when artist and album sources return nothing', async () => {
-    seedAlbum('album-1');
-    mockFetchSequence([
-      { toptags: { tag: [] } },                                                    // artist.gettoptags — empty
-      { album: { tags: {} } },                                                     // album.getinfo — empty
-      { similarartists: { artist: [{ name: 'Sim1' }, { name: 'Sim2' }] } },        // artist.getsimilar
-      { toptags: { tag: [{ name: 'shoegaze', count: 20 }] } },                     // Sim1 toptags
-      { toptags: { tag: [{ name: 'shoegaze', count: 20 }] } },                     // Sim2 toptags
-    ]);
-    await enrichWithLastfm('album-1', 'Radiohead', 'OK Computer');
-    const album = loadAlbums().find(a => a.id === 'album-1');
-    expect(album.tags).toContain('shoegaze');
-  });
-
-  it('stamps tagsCheckedAt when Last.fm answered, even with nothing to add', async () => {
-    seedAlbum('album-1');
-    mockFetchSequence([
-      { toptags: { tag: [] } },                 // artist.gettoptags — empty
-      { album: { tags: {} } },                  // album.getinfo — ran, empty
-      { similarartists: { artist: [] } },       // artist.getsimilar — empty
-    ]);
+  it('stamps tagsCheckedAt when every source answered, even with nothing to add', async () => {
+    seed({ id: 'album-1' });
+    route();
     const onUpdate = vi.fn();
-    await enrichWithLastfm('album-1', 'Radiohead', 'OK Computer', onUpdate);
-    const album = loadAlbums().find(a => a.id === 'album-1');
+    await enrichTags('album-1', 'Radiohead', onUpdate);
+    const album = loadAlbums()[0];
     expect(album.tags).toEqual([]);
     expect(Date.parse(album.tagsCheckedAt)).not.toBeNaN();
     expect(onUpdate).not.toHaveBeenCalled(); // nothing visible changed
   });
 
-  it('leaves no stamp when Last.fm itself failed, so the next boot retries', async () => {
-    seedAlbum('album-1');
-    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('offline'));
-    await enrichWithLastfm('album-1', 'Radiohead', 'OK Computer');
-    expect(loadAlbums().find(a => a.id === 'album-1').tagsCheckedAt).toBeUndefined();
+  it('saves what it got but leaves no stamp when a source failed, so the next boot retries', async () => {
+    seed({ id: 'album-1' });
+    route({ audiodb: 500, deezer: { genres: ['Rock'] } });
+    await enrichTags('album-1', 'Radiohead');
+    expect(loadAlbums()[0].tags).toEqual(['rock']);
+    expect(loadAlbums()[0].tagsCheckedAt).toBeUndefined();
   });
 
-  function seedAlbumWithDeezerLink(id) {
-    localStorage.setItem('gp_albums', JSON.stringify([{
-      id, sourceUrl: 'https://open.spotify.com/album/x', title: 'OK Computer', artist: 'Radiohead',
-      cover: null, year: null, tags: [], addedAt: '2024-01-01T00:00:00.000Z',
-      links: { deezer: { url: 'https://www.deezer.com/album/302127', nativeUri: null } },
-    }]));
-  }
-
-  it('fills in with Deezer genres when Last.fm returns fewer than 3 tags', async () => {
-    seedAlbumWithDeezerLink('album-1');
-    mockFetchSequence([
-      { toptags: { tag: [{ name: 'post-rock', count: 10 }] } }, // artist.gettoptags — 1 tag
-      { album: { tags: { tag: [] } } },                          // album.getinfo — empty
-      { image: null, genres: ['Rock', 'Alternative'] },          // resolver /v1/artist
-    ]);
-    await enrichWithLastfm('album-1', 'Radiohead', 'OK Computer');
-    const album = loadAlbums().find(a => a.id === 'album-1');
-    expect(album.tags).toEqual(['post-rock', 'rock', 'alternative']);
+  it('asks only TheAudioDB when the album has no Deezer link', async () => {
+    seed({ id: 'album-1', links: {} });
+    const spy = route({ audiodb: adb({ strGenre: 'Alternative Rock' }) });
+    await enrichTags('album-1', 'Radiohead');
+    expect(spy).toHaveBeenCalledOnce();
+    expect(String(spy.mock.calls[0][0])).toContain('theaudiodb.com');
+    expect(loadAlbums()[0].tags).toEqual(['alternative rock']);
+    expect(loadAlbums()[0].tagsCheckedAt).toBeDefined();
   });
 
   it('does not undo queue changes made while it was awaiting the network (lost update)', async () => {
-    // Enrichment awaits Last.fm and then Deezer. If the user marks an album
-    // Done or adds one in that window, writing back a snapshot taken BEFORE the
-    // awaits would resurrect the Done album and drop the new one.
-    seedAlbumWithDeezerLink('album-1');
-    const queue = JSON.parse(localStorage.getItem('gp_albums'));
-    queue.push({ ...queue[0], id: 'album-2', links: {} });
-    localStorage.setItem('gp_albums', JSON.stringify(queue));
-
-    const responses = [
-      { toptags: { tag: [{ name: 'post-rock', count: 10 }] } }, // artist.gettoptags — thin
-      { album: { tags: { tag: [] } } },                          // album.getinfo
-      { image: null, genres: ['Rock'] },                         // resolver /v1/artist
-    ];
-    let calls = 0;
-    vi.spyOn(globalThis, 'fetch').mockImplementation(() => {
-      const body = responses[calls++];
-      if (calls === 3) {
+    seed({ id: 'album-1' }, { id: 'album-2' });
+    route({
+      deezer: { genres: ['Rock'] },
+      onCall: url => {
+        if (!url.includes('/v1/artist')) return;
         // Mid-enrichment: album-2 marked Done, album-3 added.
         const now = JSON.parse(localStorage.getItem('gp_albums')).filter(a => a.id !== 'album-2');
-        now.push({ ...now[0], id: 'album-3', tags: [], links: {} });
+        now.push({ ...now[0], id: 'album-3', tags: [] });
         localStorage.setItem('gp_albums', JSON.stringify(now));
-      }
-      return Promise.resolve({ ok: true, json: async () => body });
+      },
     });
-
-    await enrichWithLastfm('album-1', 'Radiohead', 'OK Computer');
-    const ids = loadAlbums().map(a => a.id);
-    expect(ids).toEqual(['album-1', 'album-3']);
-    expect(loadAlbums()[0].tags).toEqual(['post-rock', 'rock']);
-  });
-
-  it('does not query Deezer when Last.fm is thin but the album has no Deezer link', async () => {
-    seedAlbum('album-1'); // no links.deezer
-    let calls = 0;
-    const responses = [
-      { toptags: { tag: [{ name: 'post-rock', count: 10 }] } },
-      { album: { tags: { tag: [] } } },
-    ];
-    vi.spyOn(globalThis, 'fetch').mockImplementation(() => {
-      const body = responses[calls++];
-      return Promise.resolve({ ok: true, json: async () => body });
-    });
-    await enrichWithLastfm('album-1', 'Radiohead', 'OK Computer');
-    expect(calls).toBe(2);
-    const album = loadAlbums().find(a => a.id === 'album-1');
-    expect(album.tags).toEqual(['post-rock']);
+    await enrichTags('album-1', 'Radiohead');
+    expect(loadAlbums().map(a => a.id)).toEqual(['album-1', 'album-3']);
+    expect(loadAlbums()[0].tags).toEqual(['rock']);
   });
 
   it('returns early without fetching when artistName is falsy', async () => {
-    seedAlbum('album-1');
-    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    seed({ id: 'album-1' });
+    const spy = vi.spyOn(globalThis, 'fetch');
     const onUpdate = vi.fn();
-    await enrichWithLastfm('album-1', '', 'OK Computer', onUpdate);
-    expect(fetchSpy).not.toHaveBeenCalled();
+    await enrichTags('album-1', '', onUpdate);
+    expect(spy).not.toHaveBeenCalled();
     expect(onUpdate).not.toHaveBeenCalled();
   });
 
-  it('does not write or call onUpdate when the album id is not in storage', async () => {
-    // No seedAlbum() — storage is empty.
-    mockFetchSequence([
-      { toptags: { tag: [{ name: 'post-rock', count: 10 }] } },
-      { album: { tags: { tag: [] } } },
-    ]);
+  it('does nothing when the album id is not in storage', async () => {
+    const spy = route({ deezer: { genres: ['Rock'] } });
     const onUpdate = vi.fn();
-    await enrichWithLastfm('missing-id', 'Radiohead', 'OK Computer', onUpdate);
+    await enrichTags('missing-id', 'Radiohead', onUpdate);
+    expect(spy).not.toHaveBeenCalled();
     expect(onUpdate).not.toHaveBeenCalled();
     expect(loadAlbums()).toEqual([]);
   });

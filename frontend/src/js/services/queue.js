@@ -9,7 +9,7 @@ import { loadAlbums, saveAlbums, updateAlbums, updateAlbum, loadDone, saveDone }
 import { reportFailure } from '../infra/beacon.js';
 import { makePendingRecord, isRetryableResolveError, mergeRefreshedAlbum } from '../domain/albums.js';
 import { serializeBackup } from '../domain/backup.js';
-import { enrichWithLastfm } from './enrich.js';
+import { enrichTags } from './enrich.js';
 
 /** The queued album saved from exactly this link, if any. */
 export function findBySourceUrl(url) {
@@ -29,7 +29,7 @@ function saveResolvedAlbum(rec, onChange) {
     albums.push(rec);
     added = true;
   });
-  if (added) enrichWithLastfm(rec.id, rec.artist, rec.title, onChange);
+  if (added) enrichTags(rec.id, rec.artist, onChange);
   return added;
 }
 
@@ -92,7 +92,7 @@ export async function refreshAlbum(album, onChange) {
     return null;
   }
   const merged = updateAlbum(album.id, current => mergeRefreshedAlbum(current, rec));
-  if (merged) enrichWithLastfm(merged.id, merged.artist, merged.title, onChange);
+  if (merged) enrichTags(merged.id, merged.artist, onChange);
   return merged;
 }
 

@@ -1,4 +1,3 @@
-export const LASTFM_KEY   = '85219c8fc56c9e7cde4a4b9cb8a303d1';
 export const STORAGE_KEY  = 'gp_albums';
 export const DONE_KEY     = 'gp_done';
 export const PREF_SERVICE_KEY  = 'gp_pref_service';
@@ -23,8 +22,6 @@ const PROD_THROTTLE = {
   resolver:    { minIntervalMs: 1_100,  cooldownMs: 60_000, maxCooldownMs: 300_000 },
   // MusicBrainz: ~1 req/s guideline; 1 200 ms is safe.
   musicbrainz: { minIntervalMs: 1_200,  cooldownMs: 60_000, maxCooldownMs: 300_000 },
-  // Last.fm: generous ceiling (~300/min); pace at 200 ms (5/s) to avoid bursts.
-  lastfm:      { minIntervalMs:   200,  cooldownMs: 30_000, maxCooldownMs:  60_000 },
   // TheAudioDB free tier (key 123) is shared and rate-limited; pace politely.
   audiodb:     { minIntervalMs: 1_000,  cooldownMs: 60_000, maxCooldownMs: 300_000 },
   // Deezer via our own resolver — nginx allows 10r/s; 500 ms is well under.
@@ -45,5 +42,5 @@ export const THROTTLE = import.meta.env.MODE === 'e2e'
 // TheAudioDB — artist images, called directly from the browser (it sends
 // Access-Control-Allow-Origin: *). `123` is the free public key documented in
 // their API guide. Deezer has better coverage but sends no CORS header, so it
-// goes through the resolver instead (see fetchArtistImage in api.js).
+// goes through the resolver instead (see fetchArtistInfo in api.js).
 export const AUDIODB_BASE = 'https://www.theaudiodb.com/api/v1/json/123';

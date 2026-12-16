@@ -551,23 +551,6 @@ body::after {
   overflow-wrap: anywhere;
 }
 .explore-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 10px; }
-.explore-links { display: flex; flex-wrap: wrap; gap: 8px; }
-.explore-link {
-  font-size: 11px;
-  padding: 4px 10px;
-  border-radius: 20px;
-  border: 1px solid var(--border);
-  color: var(--text-dim);
-  background: #161310;
-  text-decoration: none;
-  transition: all 0.15s;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.explore-link:hover { border-color: var(--border-2); color: var(--text); background: var(--surface-2); }
-.explore-link--lastfm { background: rgba(213,25,0,.1); border-color: rgba(213,25,0,.35); color: #d51900; }
-.explore-link--lastfm:hover { background: rgba(213,25,0,.2); border-color: #d51900; }
 .explore-bio { font-size: 14px; color: var(--text-dim); line-height: 1.75; margin-bottom: 20px; overflow-wrap: anywhere; }
 .explore-section-label {
   font-family: var(--font-mono);

@@ -59,10 +59,9 @@ function normalizeForCompare(s) {
 
 /**
  * Lowercase, canonicalize near-duplicate spellings, drop junk/year tags and
- * duplicates, and drop a tag that's just the artist's own name (Last.fm
- * frequently self-tags an artist). `artistName` is the artist these specific
- * raw tags came from — the primary artist for fetchArtistTags/
- * fetchLastfmAlbum, or each similar artist in fetchTagsFromSimilarArtists.
+ * duplicates, and drop a tag that's just the artist's own name (crowd-sourced
+ * tags often self-tag an artist). `artistName` is the artist these specific
+ * raw tags came from.
  */
 export function cleanTags(rawTags, artistName) {
   const artistNorm = artistName ? normalizeForCompare(artistName) : null;

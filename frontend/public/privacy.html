@@ -42,7 +42,7 @@
   <h2>What is sent over the network, and why</h2>
   <ul>
     <li><strong>Our resolver</strong> (<code>api-groovepede.gregolsky.pl</code>, self-hosted). When you paste a link, the app sends that album URL to the resolver. The resolver looks up the album's title, artist, cover and year, and finds matching links on Deezer, Apple Music and Spotify. Tracklists and artist info are fetched later using album and artist identifiers. Spotify is queried with app-level credentials, so Groovepede never has access to your Spotify account or any other streaming account.</li>
-    <li><strong>Public music databases</strong>, queried anonymously: <a href="https://www.last.fm/api" target="_blank" rel="noopener">Last.fm</a>, <a href="https://musicbrainz.org" target="_blank" rel="noopener">MusicBrainz</a>, Cover Art Archive and TheAudioDB. They receive only artist and album names or IDs, used to look up tags, bios, similar artists and artwork. Cover images load directly from the streaming services' image servers.</li>
+    <li><strong>Public music databases</strong>, queried anonymously: <a href="https://musicbrainz.org" target="_blank" rel="noopener">MusicBrainz</a>, Cover Art Archive and TheAudioDB. They receive only artist and album names or IDs, used to look up tags, bios, similar artists and artwork. Cover images load directly from the streaming services' image servers.</li>
     <li><strong>Error reports.</strong> When something breaks, the app sends a short diagnostic report to our resolver. It contains the error message, a stack trace, the request that failed, the album ID and service involved, and your browser's user-agent. The report has no personal identifiers and is only written to the server logs.</li>
   </ul>
 
@@ -53,7 +53,7 @@
   <p>We never sell data about you, and we never share it with advertisers or data brokers.</p>
 
   <h2>Third-party services</h2>
-  <p>The Listen and Explore links open Spotify, Apple Music, YouTube, Last.fm and other services. Those services have their own privacy policies.</p>
+  <p>The Listen and Explore links open Spotify, Apple Music, YouTube, Deezer and other services. Those services have their own privacy policies.</p>
 
   <h2>Children</h2>
   <p>Groovepede is not directed at children under 13.</p>

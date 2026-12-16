@@ -1,4 +1,4 @@
-import { LASTFM_KEY, RESOLVER_BASE, MUSICBRAINZ_BASE, COVERART_BASE, AUDIODB_BASE, THROTTLE } from './config.js';
+import { RESOLVER_BASE, MUSICBRAINZ_BASE, COVERART_BASE, AUDIODB_BASE, THROTTLE } from './config.js';
 import { signRequestToken } from './sign.js';
 import { signedPayload } from './signed-payloads.js';
 import { extractAlbumId } from '../domain/links.js';
@@ -7,11 +7,6 @@ import { cleanTags } from '../domain/tags.js';
 import { primaryArtistOf, deezerAlbumId } from '../domain/albums.js';
 import { reportFailure } from './beacon.js';
 import { apiError, isApiError } from '../lib/api-error.js';
-
-const LASTFM = 'https://ws.audioscrobbler.com/2.0/';
-
-// Last.fm returns a single item as an object instead of a 1-element array.
-const asArray = v => Array.isArray(v) ? v : v == null ? [] : [v];
 
 // ── Per-service throttlers ────────────────────────────────────────────────────
 // One throttler per rate-limited endpoint — owns global pacing + 429 cooldown.
@@ -41,7 +36,6 @@ function makeThrottles() {
   return {
     resolver:    createThrottle({ ...THROTTLE.resolver,    isRateLimited: is429, retryAfterOf: retryAfterMs }),
     musicbrainz: createThrottle({ ...THROTTLE.musicbrainz, isRateLimited: is429, retryAfterOf: retryAfterMs }),
-    lastfm:      createThrottle({ ...THROTTLE.lastfm }),  // rarely rate-limits; pace only
     audiodb:     createThrottle({ ...THROTTLE.audiodb }), // shared free key; pace only
     deezer:      createThrottle({ ...THROTTLE.deezer,     isRateLimited: is429, retryAfterOf: retryAfterMs }),
   };
@@ -271,57 +265,6 @@ export async function resolveAlbumResilient(sourceUrl, { service } = {}) {
   return lastResolverErr; // both failed — caller leaves stub pending
 }
 
-// ── Last.fm ───────────────────────────────────────────────────────────────────
-
-async function _lfmGet(params) {
-  const p = new URLSearchParams({ ...params, api_key: LASTFM_KEY, format: 'json' });
-  const route = `lastfm:${params.method}`;
-  try {
-    const res = await fetchWithTimeout(LASTFM + '?' + p, {}, 8000);
-    if (!checkResponse(route, res)) return apiError(res.status);
-    return await res.json();
-  } catch (err) {
-    return reportRejection(route, err);
-  }
-}
-
-function lfmGet(params) {
-  return throttles.lastfm.run(() => _lfmGet(params));
-}
-
-export async function fetchLastfmAlbum(artist, album) {
-  const data = await lfmGet({ method: 'album.getinfo', artist, album, autocorrect: '1' });
-  if (isApiError(data)) return data;
-  const tags = cleanTags(asArray(data?.album?.tags?.tag).slice(0, 5), artist);
-  return { tags };
-}
-
-const BIO_MAX_CHARS = 900;
-
-export async function fetchArtistTags(artist) {
-  const data = await lfmGet({ method: 'artist.gettoptags', artist, autocorrect: '1' });
-  return cleanTags(asArray(data?.toptags?.tag).filter(t => t.count >= 5).slice(0, 5), artist);
-}
-
-export async function fetchTagsFromSimilarArtists(artist) {
-  const simData = await lfmGet({ method: 'artist.getsimilar', artist, limit: '4', autocorrect: '1' });
-  const simArtists = asArray(simData?.similarartists?.artist).slice(0, 4);
-  const counts = {};
-  const results = await Promise.all(
-    simArtists.map(a => lfmGet({ method: 'artist.gettoptags', artist: a.name, autocorrect: '1' }))
-  );
-  results.forEach((data, i) => {
-    const tags = cleanTags(asArray(data?.toptags?.tag).filter(t => t.count >= 15).slice(0, 5), simArtists[i]?.name);
-    for (const name of tags) counts[name] = (counts[name] || 0) + 1;
-  });
-  // Keep tags that appear in at least 2 similar artists
-  return Object.entries(counts)
-    .filter(([, c]) => c >= 2)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 5)
-    .map(([name]) => name);
-}
-
 /**
  * Normalise an album/artist string for fuzzy matching:
  * - Unicode NFKD + strip combining diacritics
@@ -383,47 +326,11 @@ export async function fetchAlbumTracks(albumId) {
   return result;
 }
 
-export async function fetchLastfmArtist(artistName) {
-  const [infoData, similarData, tags] = await Promise.all([
-    lfmGet({ method: 'artist.getinfo',    artist: artistName, autocorrect: '1' }),
-    lfmGet({ method: 'artist.getsimilar', artist: artistName, limit: '6', autocorrect: '1' }),
-    fetchArtistTags(artistName),
-  ]);
-
-  // Only surface a failure when BOTH calls that carry the bio/similar data
-  // failed to run — either one succeeding (even with a thin or "not found"
-  // answer) is a genuine result worth showing, not a failure to retry.
-  if (isApiError(infoData) && isApiError(similarData)) return infoData;
-
-  // Strip the Last.fm "Read more" link, then all remaining markup.
-  let bio = infoData?.artist?.bio?.content || infoData?.artist?.bio?.summary || '';
-  bio = bio.replace(/<a href="https:\/\/www\.last\.fm[^"]*"[^>]*>.*?<\/a>/gi, '').trim();
-  bio = bio.replace(/<[^>]+>/g, '').trim();
-
-  // Truncate for the explore panel. `content` is unbounded — Last.fm returns
-  // 62 000 characters for Miles Davis, which rendered as a 15 000 px wall of
-  // text before this was capped.
-  if (bio.length > BIO_MAX_CHARS) bio = bio.slice(0, BIO_MAX_CHARS).replace(/\s+\S*$/, '') + '…';
-
-  const similar = asArray(similarData?.similarartists?.artist)
-    .slice(0, 6)
-    .map(a => ({ name: a.name, url: a.url }));
-
-  const lastfmUrl = infoData?.artist?.url || null;
-
-  return { bio, similar, tags, lastfmUrl };
-}
-
-// ── Artist images ─────────────────────────────────────────────────────────────
-// Deliberately NOT from Last.fm: artist.getinfo has returned the same
-// placeholder image for every artist since Last.fm dropped artist photos in
-// 2019 (album.getinfo images are still real — it's artist images specifically).
-// Album-page extraction carries no artist imagery either, only album covers.
-//
-// Order: TheAudioDB (browser-direct, CORS-enabled, free) → Deezer via our
-// resolver (best coverage, but api.deezer.com sends no CORS header).
-// Only URLs are handled anywhere in this chain; the browser loads the image
-// itself straight from the source's CDN.
+// ── Artist info ───────────────────────────────────────────────────────────────
+// TheAudioDB (browser-direct, CORS-enabled, free) for biography, photo and
+// artist genres; Deezer via our resolver (best coverage, but api.deezer.com
+// sends no CORS header) for the photo fallback, album genres and related
+// artists. Image URLs only: the browser loads images straight from the CDN.
 
 /** Deezer's "no photo" placeholders, and TheAudioDB's empty values. */
 function isBlankImage(url) {
@@ -432,11 +339,12 @@ function isBlankImage(url) {
 }
 
 /**
- * TheAudioDB artist thumbnail, or null. Strict name match — their search is
- * fuzzy and a wrong artist's face is worse than no face.
- * Coverage skews mainstream; the Deezer fallback catches the long tail.
+ * TheAudioDB's record for an artist, `null` when it has none, or an ApiError.
+ * Strict name match — their search is fuzzy, and a wrong artist's face or
+ * biography is worse than none. Coverage skews mainstream; Deezer (via our
+ * resolver) catches the long tail for images, genres and related artists.
  */
-export async function fetchAudiodbArtistImage(artistName) {
+export async function fetchAudiodbArtist(artistName) {
   const data = await throttles.audiodb.run(async () => {
     try {
       const res = await fetchWithTimeout(`${AUDIODB_BASE}/search.php?s=${encodeURIComponent(artistName)}`);
@@ -447,22 +355,50 @@ export async function fetchAudiodbArtistImage(artistName) {
     }
   });
   if (isApiError(data)) return data;
-  const want  = normalizeAlbumStr(artistName);
+  const want = normalizeAlbumStr(artistName);
   if (!want) return null; // folds to '' — would "match" any other such name
-  const match = (data?.artists || []).find(a => normalizeAlbumStr(a?.strArtist) === want);
+  return (data?.artists || []).find(a => normalizeAlbumStr(a?.strArtist) === want) || null;
+}
+
+const BIO_MAX_CHARS = 900;
+
+/** Biography from a TheAudioDB record, plain text, capped for the explore panel. */
+export function audiodbBio(rec) {
+  const raw = rec?.strBiographyEN || rec?.strBiography;
+  if (typeof raw !== 'string') return '';
+  // Untrusted upstream text: drop any markup; render escapes it regardless.
+  let bio = raw.replace(/<[^>]+>/g, '').trim();
+  // Uncapped, a long biography renders as a wall of text thousands of px tall.
+  if (bio.length > BIO_MAX_CHARS) bio = bio.slice(0, BIO_MAX_CHARS).replace(/\s+\S*$/, '') + '…';
+  return bio;
+}
+
+/** Artist photo from a TheAudioDB record, or null. */
+export function audiodbImage(rec) {
   // Their CDN serves https fine even though some records store an http:// URL,
   // and a mixed-content image would be blocked outright on our https origin.
-  const img = (match?.strArtistThumb || match?.strArtistWideThumb || '').replace(/^http:/, 'https:');
-  return isBlankImage(img) ? null : img;
+  const img = (rec?.strArtistThumb || rec?.strArtistWideThumb || '');
+  return typeof img === 'string' && !isBlankImage(img) ? img.replace(/^http:/, 'https:') : null;
+}
+
+/** Artist-level genre tags from a TheAudioDB record ("Rock/Pop" → rock, pop). */
+export function audiodbTags(rec, artist) {
+  const raw = [rec?.strGenre, rec?.strStyle].filter(s => typeof s === 'string').flatMap(s => s.split('/'));
+  return cleanTags(raw.map(name => ({ name })), artist);
+}
+
+/** Deezer genre names → tags. */
+export function deezerTags(genres, artist) {
+  return cleanTags((genres || []).map(name => ({ name })), artist);
 }
 
 /**
- * Deezer artist image + genres via our resolver, in a single call. `albumId`
+ * Deezer artist image + genres + related artists via our resolver, in a single call. `albumId`
  * (Deezer's own album id, which /v1/album hands us for free in links.deezer
  * whenever cross-linking found a match) makes the lookup exact; without it the
  * resolver falls back to a strict name match and returns no genres (Deezer's
  * search endpoint doesn't carry them).
- * Returns `{ image: string|null, genres: string[] }` on success, or an
+ * Returns `{ image: string|null, genres: string[], related: {name,url}[] }` on success, or an
  * ApiError (isApiError()) on any failure, including a 429.
  */
 export async function fetchDeezerArtistData(artistName, albumId) {
@@ -472,7 +408,11 @@ export async function fetchDeezerArtistData(artistName, albumId) {
       const res = await resolverGet('/v1/artist', params, signedPayload.artist(artistName, albumId));
       if (!checkResponse('/v1/artist', res)) return statusError(res);
       const data = await res.json();
-      return { image: isBlankImage(data?.image) ? null : data.image, genres: data?.genres || [] };
+      return {
+        image:   isBlankImage(data?.image) ? null : data.image,
+        genres:  Array.isArray(data?.genres) ? data.genres : [],
+        related: Array.isArray(data?.related) ? data.related : [], // absent from a pre-related resolver
+      };
     } catch (err) {
       return reportRejection('/v1/artist', err);
     }
@@ -480,21 +420,29 @@ export async function fetchDeezerArtistData(artistName, albumId) {
 }
 
 /**
- * Artist image for an album, trying the free browser-direct source first and
- * only falling back to our resolver. Returns a URL, `null` when neither
- * source has a photo, or an ApiError only when BOTH sources failed to run —
- * either one running fine and simply finding no image is a genuine "no
- * photo", not a failure worth retrying.
+ * What the explore card shows about an album's artist: biography and photo
+ * from TheAudioDB (browser-direct), photo fallback, genres and related
+ * artists from Deezer via our resolver. (Last.fm's API went Pro-only on
+ * 2026-12-01.) Returns `{ bio, image, tags, similar }`, or an ApiError only
+ * when BOTH sources failed to run — one answering, even with nothing, is a
+ * genuine result, not a failure worth retrying.
  */
-export async function fetchArtistImage(album) {
+export async function fetchArtistInfo(album) {
   const artist = primaryArtistOf(album?.artist);
-  if (!artist) return null;
+  if (!artist) return { bio: '', image: null, tags: [], similar: [] };
 
-  const fromAudiodb = await fetchAudiodbArtistImage(artist);
-  if (typeof fromAudiodb === 'string') return fromAudiodb;
+  const [adb, dz] = await Promise.all([
+    fetchAudiodbArtist(artist),
+    fetchDeezerArtistData(artist, deezerAlbumId(album)),
+  ]);
+  if (isApiError(adb) && isApiError(dz)) return dz;
 
-  const fromDeezer = await fetchDeezerArtistData(artist, deezerAlbumId(album));
-  if (typeof fromDeezer?.image === 'string') return fromDeezer.image;
-
-  return (isApiError(fromAudiodb) && isApiError(fromDeezer)) ? fromDeezer : null;
+  const rec    = isApiError(adb) ? null : adb;
+  const deezer = isApiError(dz)  ? {}   : dz;
+  return {
+    bio:     audiodbBio(rec),
+    image:   audiodbImage(rec) || deezer.image || null,
+    tags:    [...new Set([...audiodbTags(rec, artist), ...deezerTags(deezer.genres, artist)])].slice(0, 5),
+    similar: deezer.related || [],
+  };
 }
