@@ -17,7 +17,7 @@ const {
   albumRequest, verifyTokenDetailed, normalizeUrl, corsHeaders, _resetPublicKey,
   artistRequest, artistCacheKey, crossLinkDeezer, crossLinkApple, normalizeArtist, normalizeAlbumTitle, isBlankArtistImage, pickArtistImage,
   _resetSpotifyToken, SERVICE_HOSTS, EXTRACTORS, tracksRequest, logRequest, LOG_MAX_BODY_BYTES,
-  PARTIAL_TTL_S, publicKeyStatus,
+  PARTIAL_TTL_S, ARTIST_TTL_S, publicKeyStatus,
 } = core;
 _resetPublicKey(); // ensure the test key is the one loaded
 
@@ -1142,17 +1142,46 @@ test('artistRequest: related artists come from the matched Deezer artist id', as
   assert.match(calls[1], /\/artist\/399\/related/);
 });
 
-test('artistRequest: a failed related lookup still returns (and caches) the image', async () => {
+test('artistRequest: a failed related lookup still returns the image, cached only briefly so it is retried', async () => {
+  let putTtl = null;
+  const cache = { get: async () => null, put: async (k, b, ttl) => { putTtl = ttl; } };
   const fetchImpl = async (url) => {
     if (url.includes('/related')) throw new Error('boom');
     return okText(JSON.stringify({ artist: { id: 7, picture_xl: PIC } }));
   };
   const r = await artistRequest({
     method: 'GET', origin: '', name: 'X', albumId: '1',
-    token: artistToken('X', '1'), cache: noCache, fetchImpl,
+    token: artistToken('X', '1'), cache, fetchImpl,
   });
   assert.equal(r.statusCode, 200);
   assert.deepEqual(r.body, { image: PIC, genres: [], related: [] });
+  assert.equal(putTtl, PARTIAL_TTL_S);
+});
+
+test('artistRequest: a successful lookup is cached for the full artist TTL', async () => {
+  let putTtl = null;
+  const cache = { get: async () => null, put: async (k, b, ttl) => { putTtl = ttl; } };
+  const fetchImpl = async (url) => okText(JSON.stringify(url.includes('/related') ? { data: [] } : { artist: { id: 7, picture_xl: PIC } }));
+  await artistRequest({
+    method: 'GET', origin: '', name: 'X', albumId: '1',
+    token: artistToken('X', '1'), cache, fetchImpl,
+  });
+  assert.equal(putTtl, ARTIST_TTL_S);
+});
+
+test('artistRequest: takes the related-artists id from the album when the album has no photo', async () => {
+  const calls = [];
+  const fetchImpl = async (url) => {
+    calls.push(url);
+    if (url.includes('/related')) return okText(JSON.stringify({ data: [] }));
+    if (url.includes('/album/')) return okText(JSON.stringify({ artist: { id: 7 } }));
+    return okText(JSON.stringify({ data: [{ id: 99, name: 'X', picture_xl: PIC }] }));
+  };
+  await artistRequest({
+    method: 'GET', origin: '', name: 'X', albumId: '1',
+    token: artistToken('X', '1'), cache: noCache, fetchImpl,
+  });
+  assert.match(calls[2], /\/artist\/7\/related/);
 });
 
 // ── Tracklists ──────────────────────────────────────────────────────────────

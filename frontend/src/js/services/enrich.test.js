@@ -44,13 +44,23 @@ describe('enrichTags', () => {
   }
   const adb = (fields) => ({ artists: [{ strArtist: 'Radiohead', ...fields }] });
 
-  it('puts the album\'s Deezer genres before the artist\'s TheAudioDB genres, without duplicates', async () => {
+  it('uses the album\'s Deezer genres and leaves TheAudioDB\'s rate limit alone', async () => {
     seed({ id: 'album-1' });
-    route({ audiodb: adb({ strGenre: 'Alternative Rock', strStyle: 'Rock/Pop' }), deezer: { genres: ['Rock', 'Alternative'] } });
+    const spy = route({ audiodb: adb({ strGenre: 'Alternative Rock' }), deezer: { genres: ['Rock', 'Alternative'] } });
     const onUpdate = vi.fn();
     await enrichTags('album-1', 'Radiohead', onUpdate);
-    expect(loadAlbums()[0].tags).toEqual(['rock', 'alternative', 'alternative rock', 'pop']);
+    expect(loadAlbums()[0].tags).toEqual(['rock', 'alternative']);
+    expect(spy).toHaveBeenCalledOnce();
+    expect(String(spy.mock.calls[0][0])).toContain('/v1/artist');
     expect(onUpdate).toHaveBeenCalledOnce();
+  });
+
+  it('falls back to TheAudioDB\'s artist genres when Deezer has none', async () => {
+    seed({ id: 'album-1' });
+    route({ audiodb: adb({ strGenre: 'Alternative Rock', strStyle: 'Rock/Pop' }), deezer: { genres: [] } });
+    await enrichTags('album-1', 'Radiohead');
+    expect(loadAlbums()[0].tags).toEqual(['alternative rock', 'rock', 'pop']);
+    expect(loadAlbums()[0].tagsCheckedAt).toBeDefined();
   });
 
   it('keeps existing resolver-supplied tags first, collapsing case-only duplicates', async () => {
@@ -80,9 +90,16 @@ describe('enrichTags', () => {
 
   it('saves what it got but leaves no stamp when a source failed, so the next boot retries', async () => {
     seed({ id: 'album-1' });
-    route({ audiodb: 500, deezer: { genres: ['Rock'] } });
+    route({ audiodb: adb({ strGenre: 'Rock' }), deezer: 503 });
     await enrichTags('album-1', 'Radiohead');
     expect(loadAlbums()[0].tags).toEqual(['rock']);
+    expect(loadAlbums()[0].tagsCheckedAt).toBeUndefined();
+  });
+
+  it('leaves no stamp when TheAudioDB failed after Deezer found nothing', async () => {
+    seed({ id: 'album-1' });
+    route({ audiodb: 500, deezer: { genres: [] } });
+    await enrichTags('album-1', 'Radiohead');
     expect(loadAlbums()[0].tagsCheckedAt).toBeUndefined();
   });
 

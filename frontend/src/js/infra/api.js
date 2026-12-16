@@ -36,7 +36,7 @@ function makeThrottles() {
   return {
     resolver:    createThrottle({ ...THROTTLE.resolver,    isRateLimited: is429, retryAfterOf: retryAfterMs }),
     musicbrainz: createThrottle({ ...THROTTLE.musicbrainz, isRateLimited: is429, retryAfterOf: retryAfterMs }),
-    audiodb:     createThrottle({ ...THROTTLE.audiodb }), // shared free key; pace only
+    audiodb:     createThrottle({ ...THROTTLE.audiodb,    isRateLimited: is429, retryAfterOf: retryAfterMs }),
     deezer:      createThrottle({ ...THROTTLE.deezer,     isRateLimited: is429, retryAfterOf: retryAfterMs }),
   };
 }
@@ -348,7 +348,7 @@ export async function fetchAudiodbArtist(artistName) {
   const data = await throttles.audiodb.run(async () => {
     try {
       const res = await fetchWithTimeout(`${AUDIODB_BASE}/search.php?s=${encodeURIComponent(artistName)}`);
-      if (!checkResponse('audiodb:search', res)) return apiError(res.status);
+      if (!checkResponse('audiodb:search', res)) return statusError(res);
       return await res.json();
     } catch (err) {
       return reportRejection('audiodb:search', err);

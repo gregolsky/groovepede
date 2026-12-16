@@ -464,6 +464,13 @@ describe('fetchAudiodbArtist', () => {
     vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new Error('offline'));
     expect(isApiError(await fetchAudiodbArtist('Nobody'))).toBe(true);
   });
+
+  it('surfaces a 429 with Retry-After so the throttle can back off', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: false, status: 429, headers: { get: h => (h === 'retry-after' ? '30' : null) },
+    });
+    expect(await fetchAudiodbArtist('X')).toEqual({ _error: 429, _retryAfter: 30 });
+  });
 });
 
 describe('TheAudioDB record fields', () => {

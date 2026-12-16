@@ -22,15 +22,15 @@ const PROD_THROTTLE = {
   resolver:    { minIntervalMs: 1_100,  cooldownMs: 60_000, maxCooldownMs: 300_000 },
   // MusicBrainz: ~1 req/s guideline; 1 200 ms is safe.
   musicbrainz: { minIntervalMs: 1_200,  cooldownMs: 60_000, maxCooldownMs: 300_000 },
-  // TheAudioDB free tier (key 123) is shared and rate-limited; pace politely.
-  audiodb:     { minIntervalMs: 1_000,  cooldownMs: 60_000, maxCooldownMs: 300_000 },
+  // TheAudioDB free key 123: 30 req/min (shared); 2 100 ms ≈ 28/min.
+  audiodb:     { minIntervalMs: 2_100,  cooldownMs: 60_000, maxCooldownMs: 300_000 },
   // Deezer via our own resolver — nginx allows 10r/s; 500 ms is well under.
   deezer:      { minIntervalMs:   500,  cooldownMs: 30_000, maxCooldownMs: 300_000 },
 };
 
 // e2e (npm run test:e2e, `vite --mode e2e`) stubs every remote host, so the
 // real-world rate limits above only slow the suite down for nothing — every
-// stubbed request paces itself against the resolver/Last.fm/Deezer intervals
+// stubbed request paces itself against the resolver/TheAudioDB/Deezer intervals
 // even though there's no quota on the other end. minIntervalMs is cut to 10ms;
 // cooldownMs/maxCooldownMs stay put so a spec that deliberately triggers a 429
 // still exercises real cooldown behaviour. Dead code in the production

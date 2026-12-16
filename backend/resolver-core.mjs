@@ -316,35 +316,42 @@ async function computeArtist({ name, albumId, fetchImpl, logger }) {
   }
 
   // Stage 2 — strict name match.
-  if (!image || !artistId) {
+  if (!image) {
     try {
       const q     = new URLSearchParams({ q: name, limit: '5' });
       const text  = await fetchUpstream(`${DEEZER_BASE}/search/artist?${q}`, fetchImpl);
       const data  = JSON.parse(text);
       const match = pickArtist(data?.data, name);
-      image ||= pickArtistImage(data?.data, name);
+      image = pickArtistImage(data?.data, name);
       if (!artistId && Number.isInteger(match?.id)) artistId = match.id;
     } catch (err) {
       logger.warn({ route: '/v1/artist', stage: 'search', name, err: err.message }, 'deezer search failed');
-      if (!image) return { status: 503, body: { _error: 'network' } };
+      return { status: 503, body: { _error: 'network' } };
     }
   }
 
   // Stage 3 — related artists (replaces Last.fm's artist.getsimilar, which
   // went Pro-only on 2026-12-01). Non-fatal: the image is still worth caching.
   let related = [];
+  let relatedFailed = false;
   if (artistId) {
     try {
       const text = await fetchUpstream(`${DEEZER_BASE}/artist/${artistId}/related?limit=6`, fetchImpl);
       related = parseRelated(JSON.parse(text));
     } catch (err) {
+      relatedFailed = true;
       logger.warn({ route: '/v1/artist', stage: 'related', artistId, err: err.message }, 'deezer related failed');
     }
   }
 
   // Cached even when there's no image — an artist Deezer doesn't have won't
   // appear next week either, and re-asking on every explore would be waste.
-  return { status: 200, body: { image: image || null, genres, related }, ttlS: ARTIST_TTL_S };
+  // A failed related lookup is transient, though: short TTL so it's retried.
+  return {
+    status: 200,
+    body: { image: image || null, genres, related },
+    ttlS: relatedFailed ? PARTIAL_TTL_S : ARTIST_TTL_S,
+  };
 }
 
 // ── Tracklists ──────────────────────────────────────────────────────────────

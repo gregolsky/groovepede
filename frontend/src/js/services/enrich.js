@@ -1,5 +1,5 @@
 /**
- * Background genre enrichment: Deezer's genres for the album, then
+ * Background genre enrichment: Deezer's genres for the album, falling back to
  * TheAudioDB's for the artist, merged into the stored album. (Last.fm, the
  * old source, went Pro-only on 2026-12-01.)
  */
@@ -21,18 +21,14 @@ export async function enrichTags(albumId, artistName, onUpdate) {
   if (!snapshot) return;
   const deezerId = deezerAlbumId(snapshot);
 
-  // Deezer genres need the exact album (its search carries none), so without
-  // a Deezer cross-link only TheAudioDB is asked.
-  const [adb, dz] = await Promise.all([
-    fetchAudiodbArtist(primaryArtist),
-    deezerId ? fetchDeezerArtistData(primaryArtist, deezerId) : null,
-  ]);
-
-  // Album-specific genres first, then the artist's.
-  const tags = mergeUnique(
-    dz && !isApiError(dz) ? deezerTags(dz.genres, primaryArtist) : [],
-    isApiError(adb) ? [] : audiodbTags(adb, primaryArtist),
-  );
+  // Deezer first: album-specific, and its genres need the exact album (its
+  // search carries none). TheAudioDB only when Deezer gave nothing — its free
+  // key allows 30 req/min, shared with the explore card's artist bio, so
+  // boot enrichment of a whole queue must not spend it needlessly.
+  const dz = deezerId ? await fetchDeezerArtistData(primaryArtist, deezerId) : null;
+  let tags = dz && !isApiError(dz) ? deezerTags(dz.genres, primaryArtist) : [];
+  const adb = tags.length ? null : await fetchAudiodbArtist(primaryArtist);
+  if (adb && !isApiError(adb)) tags = audiodbTags(adb, primaryArtist);
 
   // Every source asked answered, so this album has been checked even if
   // nothing turned up — stamped so boot doesn't re-ask on every launch.
