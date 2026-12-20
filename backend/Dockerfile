@@ -1,5 +1,5 @@
 # Groovepede resolver — self-hosted arm64 image.
-FROM node:26.13.1-alpine
+FROM node:26.15.1-alpine
 
 WORKDIR /app
 
