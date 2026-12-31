@@ -142,6 +142,21 @@ test('cross-linking never matches a name that folds to nothing', async () => {
   assert.equal(fetched, false);
 });
 
+test('crossLinkDeezer retries as plain words when the field search misses, still matching strictly', async () => {
+  const urls = [];
+  const hit = (id, title, artist) => ({ id, title, artist: { name: artist }, link: `https://www.deezer.com/album/${id}` });
+  const fetchImpl = plain => async url => {
+    const q = new URL(url).searchParams.get('q');
+    urls.push(q);
+    return new Response(JSON.stringify({ data: q.startsWith('artist:') ? [] : plain }), { status: 200 });
+  };
+  assert.deepEqual(
+    await crossLinkDeezer('Fernando Perdomo', 'Clouds 7', fetchImpl([hit(1, 'Clouds 6', 'Fernando Perdomo'), hit(2, 'Clouds 7', 'Fernando Perdomo')])),
+    { url: 'https://www.deezer.com/album/2' });
+  assert.deepEqual(urls, ['artist:"Fernando Perdomo" album:"Clouds 7"', 'Fernando Perdomo Clouds 7']);
+  assert.equal(await crossLinkDeezer('Fernando Perdomo', 'Clouds 7', fetchImpl([hit(3, 'Clouds 7', 'Someone Else')])), null);
+});
+
 test('artistCacheKey: distinct per album and per non-Latin artist', () => {
   assert.notEqual(artistCacheKey('Кино', ''), artistCacheKey('宇多田ヒカル', ''));
   assert.notEqual(artistCacheKey('Mgła', '1'), artistCacheKey('Mgła', '2'));
@@ -260,7 +275,7 @@ test('albumRequest: cache miss extracts from Spotify embed, cross-links Deezer +
   assert.equal(r.body.links.spotify.nativeUri, 'spotify:album:0c0hlchA9Q66PcL7xlPPfp');
   assert.equal(r.body.links.deezer.url, 'https://www.deezer.com/album/302');
   assert.equal(r.body.links.apple.url, 'https://music.apple.com/us/album/global-warming/999');
-  assert.equal(putKey, 'album:v2:' + normalizeUrl(SPOTIFY));
+  assert.equal(putKey, 'album:v3:' + normalizeUrl(SPOTIFY));
   assert.equal(putBody.title, 'Global Warming');
 });
 
@@ -373,7 +388,7 @@ test('albumRequest: cross-link query strips embedded quotes so the Deezer field 
   let deezerQueryUrl = null;
   const fetchImpl = async (url) => {
     if (url === TIDAL_URL) return okText(html);
-    if (url.includes('api.deezer.com/search/album')) { deezerQueryUrl = url; return noMatch; }
+    if (url.includes('api.deezer.com/search/album')) { deezerQueryUrl ??= url; return noMatch; }
     if (url.includes('itunes.apple.com/search')) return noMatch;
     throw new Error('unexpected fetch: ' + url);
   };

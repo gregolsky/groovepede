@@ -61,7 +61,14 @@ const foldsToNothing = (artist, title) => !normalizeArtist(artist) || !normalize
 
 export async function crossLinkDeezer(artist, title, fetchImpl) {
   if (foldsToNothing(artist, title)) return null;
-  const q = `artist:"${stripQuotes(artist)}" album:"${stripQuotes(title)}"`;
+  const a = stripQuotes(artist), t = stripQuotes(title);
+  // Deezer's field search misses albums its plain search finds (seen with
+  // Fernando Perdomo's "Clouds 7"); both are held to the same strict match.
+  return await searchDeezer(`artist:"${a}" album:"${t}"`, artist, title, fetchImpl)
+      || await searchDeezer(`${a} ${t}`, artist, title, fetchImpl);
+}
+
+async function searchDeezer(q, artist, title, fetchImpl) {
   const text = await fetchUpstream(`${DEEZER_BASE}/search/album?q=${encodeURIComponent(q)}&limit=5`, fetchImpl);
   const data = JSON.parse(text);
   if (data?.error) throw new UpstreamFetchError(data.error.code === 4 ? 429 : 502);

@@ -135,7 +135,8 @@ export async function albumRequest({ method, origin, url, token, cache, fetchImp
     },
     // v2: v1 entries were cross-linked while non-Latin names folded to '', so
     // such an album could carry another album's links — don't serve those.
-    cacheKey: () => `album:v2:${normalizeUrl(url)}`,
+    // v3: v2 entries can hold a Deezer miss the plain-search retry now finds.
+    cacheKey: () => `album:v3:${normalizeUrl(url)}`,
     compute: ({ parsed, service }) => computeAlbum({ url, parsed, service, fetchImpl, logger }),
   });
 }
