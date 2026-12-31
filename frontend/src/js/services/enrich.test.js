@@ -14,6 +14,7 @@ const DEEZER_LINK = { deezer: { url: 'https://www.deezer.com/album/302127', nati
 describe('enrichTags', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.useFakeTimers();
     resetThrottles();
     vi.stubGlobal('localStorage', {
       _store: {},
@@ -22,7 +23,11 @@ describe('enrichTags', () => {
       removeItem(k) { delete this._store[k]; },
     });
   });
-  afterEach(() => { vi.unstubAllGlobals(); });
+  afterEach(async () => {
+    await vi.runAllTimersAsync(); // let any retry loop finish, it is module state
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
 
   function seed(...records) {
     localStorage.setItem('gp_albums', JSON.stringify(records.map(r => ({
@@ -73,6 +78,35 @@ describe('enrichTags', () => {
     route({ musicbrainz: mbTags('bitpop', 'electropunk', 'chiptune') });
     await enrichUntagged();
     expect(loadAlbums()[0].tags).toEqual(['electro', 'bitpop', 'electropunk', 'chiptune']);
+  });
+
+  it('retries a failed album while the app is open, until every source answers', async () => {
+    seed({ id: 'album-1' });
+    route({ musicbrainz: 503, deezer: { genres: ['Electro'] } });
+    const onUpdate = vi.fn();
+    await enrichTags('album-1', 'Radiohead', onUpdate);
+    expect(loadAlbums()[0].tags).toEqual(['electro']); // fallback shows at once
+
+    const spy = route({ musicbrainz: mbTags('bitpop', 'electropunk', 'chiptune') });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(loadAlbums()[0].tags).toEqual(['electro', 'bitpop', 'electropunk', 'chiptune']);
+    expect(loadAlbums()[0].tagsCheckedAt).toBeDefined();
+    expect(onUpdate).toHaveBeenCalledTimes(2);
+
+    spy.mockClear();
+    await vi.runAllTimersAsync();
+    expect(spy).not.toHaveBeenCalled(); // done, no further asking
+  });
+
+  it('gives up after 5 retries, and drops an album that left the queue', async () => {
+    seed({ id: 'album-1', links: {} }, { id: 'album-2', links: {} });
+    const spy = route({ audiodb: 500 }); // one MusicBrainz + one TheAudioDB call per pass
+    await enrichTags('album-1', 'Radiohead');
+    await enrichTags('album-2', 'Radiohead');
+    localStorage.setItem('gp_albums', JSON.stringify(loadAlbums().filter(a => a.id === 'album-1')));
+    spy.mockClear();
+    await vi.runAllTimersAsync();
+    expect(spy).toHaveBeenCalledTimes(5 * 2);
   });
 
   const adb = (fields) => ({ artists: [{ strArtist: 'Radiohead', ...fields }] });

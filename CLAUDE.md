@@ -46,7 +46,7 @@ Each layer imports only from layers below it. Never `ui/` from `services/`, neve
 - **`ui/share-overlay.js`** — share overlay element (outside `#app`)
 - **`services/queue.js`** — add from link (`addAlbumFromUrl` outcomes `added|exists|pending|failed`), `markListened`, `refreshAlbum`, backup export/replace
 - **`services/album-details.js`** — explore data (artist info/photo, tracklist) session caches; failed fetch stays retry-eligible
-- **`services/enrich.js`** — MusicBrainz/Deezer/TheAudioDB genre enrichment (`enrichTags`, `enrichUntagged` gated by `needsTagEnrichment`)
+- **`services/enrich.js`** — MusicBrainz/Deezer/TheAudioDB genre enrichment (`enrichTags`, `enrichUntagged` gated by `needsTagEnrichment`); failed source → one shared retry loop while app open
 - **`services/pending.js`** — retry loop resolving pending stubs, per-stub backoff
 - **`infra/api.js`** — network only: resolver (album extraction + cross-links + tracklists + Deezer artist data, see `backend/`), MusicBrainz, TheAudioDB. Never touches storage. (Last.fm dropped: its API went Pro-only 2026-12-01)
 - **`infra/storage.js`** — only localStorage module: queue (frozen cache; `updateAlbums`/`updateAlbum`/`replacePendingStub`), listened count, preferred service

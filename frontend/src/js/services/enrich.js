@@ -12,14 +12,47 @@ import { primaryArtistOf, deezerAlbumId, needsTagEnrichment, ENOUGH_TAGS } from 
 /** Concatenate tag lists, keeping the first occurrence of each tag, in order. */
 const mergeUnique = (...lists) => [...new Set(lists.flat())];
 
-// Fetch genre tags in the background and update the saved album.
-// onUpdate() is called after storage is written so the caller can re-render.
+const RETRY_INTERVAL_MS = 30_000;
+const MAX_RETRIES = 5;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+const retries = new Map(); // albumId → { artistName, onUpdate, tries }
+let retrying = false;
+
+/**
+ * Fetch genre tags in the background and update the saved album.
+ * onUpdate() is called after storage is written so the caller can re-render.
+ * If a source failed (MusicBrainz is often busy), whatever the others gave is
+ * saved now and the album is retried while the app stays open.
+ */
 export async function enrichTags(albumId, artistName, onUpdate) {
-  if (!artistName) return; // extraction can succeed with a title but no artist
+  if (await enrichOnce(albumId, artistName, onUpdate)) return;
+  retries.set(albumId, { artistName, onUpdate, tries: 0 });
+  if (!retrying) runRetries();
+}
+
+/** One loop for every failed album, so a busy source never gets a burst of retries. */
+async function runRetries() {
+  retrying = true;
+  try {
+    while (retries.size) {
+      await sleep(RETRY_INTERVAL_MS);
+      for (const [id, r] of [...retries]) {
+        if (await enrichOnce(id, r.artistName, r.onUpdate) || ++r.tries >= MAX_RETRIES) retries.delete(id);
+      }
+    }
+  } finally {
+    retrying = false;
+  }
+}
+
+/** One pass over the sources. Resolves to false when one failed and is worth retrying. */
+async function enrichOnce(albumId, artistName, onUpdate) {
+  if (!artistName) return true; // extraction can succeed with a title but no artist
   const primaryArtist = primaryArtistOf(artistName);
 
   const snapshot = loadAlbums().find(x => x.id === albumId);
-  if (!snapshot) return;
+  if (!snapshot) return true;
   const deezerId = deezerAlbumId(snapshot);
 
   // MusicBrainz first: album-specific and detailed. Deezer, usually one broad
@@ -36,9 +69,10 @@ export async function enrichTags(albumId, artistName, onUpdate) {
 
   // Every source asked answered, so this album has been checked even if
   // nothing turned up — stamped so boot doesn't re-ask on every launch.
-  // After any failure there's no stamp, and the next boot retries.
+  // After any failure there's no stamp, so if the retries run out too, the
+  // next boot asks again.
   const checked = ![mb, dz, adb].some(isApiError);
-  if (!tags.length && !checked) return;
+  if (!tags.length && !checked) return false;
   // Commit in one synchronous step against the record as it is NOW, not the
   // snapshot: the awaits above can take seconds under throttling, and the
   // queue may have changed meanwhile (updateAlbum is a no-op if it's gone).
@@ -48,6 +82,7 @@ export async function enrichTags(albumId, artistName, onUpdate) {
     if (checked) a.tagsCheckedAt = new Date().toISOString();
   });
   if (saved && tags.length) onUpdate?.();
+  return checked;
 }
 
 /**
