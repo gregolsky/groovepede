@@ -107,11 +107,14 @@ export function makePendingRecord(url, service) {
 // 4-digit years and decades ("1990", "1990s") don't count as genre tags.
 const YEAR_ONLY = /^\d{4}s?$/;
 
+/** Fewer genre tags than this is a thin answer, worth asking another source about. */
+export const ENOUGH_TAGS = 3;
+
 const TAG_RECHECK_MS = 30 * 24 * 60 * 60 * 1000;
 
 /**
- * Whether boot should (re-)run genre enrichment for this album: it has no
- * genre tags yet, and the tag sources haven't been asked about it in the last
+ * Whether boot should (re-)run genre enrichment for this album: it has few or
+ * no genre tags, and the tag sources haven't been asked about it in the last
  * 30 days. Without the second condition, every album they know nothing about
  * would cost throttled lookups on every single app launch.
  * `tagsCheckedAt` can come from an imported backup — an unparseable value
@@ -119,7 +122,7 @@ const TAG_RECHECK_MS = 30 * 24 * 60 * 60 * 1000;
  */
 export function needsTagEnrichment(album, now = Date.now()) {
   if (!album.artist || !album.title) return false;
-  if ((album.tags || []).some(t => !YEAR_ONLY.test(t))) return false;
+  if ((album.tags || []).filter(t => !YEAR_ONLY.test(t)).length >= ENOUGH_TAGS) return false;
   // NaN (missing/garbage) and future stamps both fail the first comparison.
   const checkedAt = Date.parse(album.tagsCheckedAt);
   const recentlyChecked = checkedAt <= now && now - checkedAt < TAG_RECHECK_MS;

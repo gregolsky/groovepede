@@ -1,12 +1,13 @@
 /**
- * Background genre enrichment: Deezer's genres for the album, falling back to
- * TheAudioDB's for the artist, merged into the stored album. (Last.fm, the
- * old source, went Pro-only on 2026-12-01.)
+ * Background genre enrichment: MusicBrainz's crowd-voted tags for the album,
+ * topped up with Deezer's genres, falling back to TheAudioDB's for the artist,
+ * merged into the stored album. (Last.fm, the old source, went Pro-only on
+ * 2026-12-01.)
  */
-import { fetchAudiodbArtist, fetchDeezerArtistData, audiodbTags, deezerTags } from '../infra/api.js';
+import { fetchMusicbrainzTags, fetchAudiodbArtist, fetchDeezerArtistData, audiodbTags, deezerTags } from '../infra/api.js';
 import { loadAlbums, updateAlbum } from '../infra/storage.js';
 import { isApiError } from '../lib/api-error.js';
-import { primaryArtistOf, deezerAlbumId, needsTagEnrichment } from '../domain/albums.js';
+import { primaryArtistOf, deezerAlbumId, needsTagEnrichment, ENOUGH_TAGS } from '../domain/albums.js';
 
 /** Concatenate tag lists, keeping the first occurrence of each tag, in order. */
 const mergeUnique = (...lists) => [...new Set(lists.flat())];
@@ -21,19 +22,22 @@ export async function enrichTags(albumId, artistName, onUpdate) {
   if (!snapshot) return;
   const deezerId = deezerAlbumId(snapshot);
 
-  // Deezer first: album-specific, and its genres need the exact album (its
-  // search carries none). TheAudioDB only when Deezer gave nothing — its free
+  // MusicBrainz first: album-specific and detailed. Deezer, usually one broad
+  // genre, only tops up a thin answer; it needs the exact album (its search
+  // carries no genres). TheAudioDB only when both gave nothing — its free
   // key allows 30 req/min, shared with the explore card's artist bio, so
   // boot enrichment of a whole queue must not spend it needlessly.
-  const dz = deezerId ? await fetchDeezerArtistData(primaryArtist, deezerId) : null;
-  let tags = dz && !isApiError(dz) ? deezerTags(dz.genres, primaryArtist) : [];
+  const mb = snapshot.title ? await fetchMusicbrainzTags(primaryArtist, snapshot.title, snapshot.year) : [];
+  let tags = isApiError(mb) ? [] : mb;
+  const dz = deezerId && tags.length < ENOUGH_TAGS ? await fetchDeezerArtistData(primaryArtist, deezerId) : null;
+  if (dz && !isApiError(dz)) tags = mergeUnique(tags, deezerTags(dz.genres, primaryArtist));
   const adb = tags.length ? null : await fetchAudiodbArtist(primaryArtist);
   if (adb && !isApiError(adb)) tags = audiodbTags(adb, primaryArtist);
 
   // Every source asked answered, so this album has been checked even if
   // nothing turned up — stamped so boot doesn't re-ask on every launch.
   // After any failure there's no stamp, and the next boot retries.
-  const checked = !isApiError(adb) && !isApiError(dz);
+  const checked = ![mb, dz, adb].some(isApiError);
   if (!tags.length && !checked) return;
   // Commit in one synchronous step against the record as it is NOW, not the
   // snapshot: the awaits above can take seconds under throttling, and the
@@ -46,9 +50,13 @@ export async function enrichTags(albumId, artistName, onUpdate) {
   if (saved && tags.length) onUpdate?.();
 }
 
-/** Enrich every queued album that still needs genre tags (see needsTagEnrichment). */
-export function enrichUntagged(onUpdate) {
+/**
+ * Enrich every queued album that still needs genre tags (see needsTagEnrichment).
+ * One at a time: MusicBrainz's throttle queue is shared with the add flow's
+ * fallback, which must not wait behind a whole queue's worth of lookups.
+ */
+export async function enrichUntagged(onUpdate) {
   for (const album of loadAlbums().filter(a => needsTagEnrichment(a))) {
-    enrichTags(album.id, album.artist, onUpdate);
+    await enrichTags(album.id, album.artist, onUpdate);
   }
 }

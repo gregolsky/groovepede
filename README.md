@@ -11,7 +11,7 @@ Groovepede is a minimalist, local-first PWA inbox for Spotify albums. Save album
 ## Features
 
 - **Share sheet integration** — share any Spotify album directly to Groovepede from the Spotify app
-- **Album metadata** — covers, artist names, and release year from the Spotify API; genre tags from Last.fm, backed up by Deezer and MusicBrainz for artists Last.fm doesn't cover well
+- **Album metadata** — covers, artist names, and release year from the Spotify API; genre tags from MusicBrainz, backed up by Deezer and TheAudioDB for albums MusicBrainz doesn't cover well
 - **Artist info** — expand any album card to see an artist bio and similar artists, powered by Last.fm
 - **Explore mode** — full-screen view per album with track listing, artist image, and keyboard/swipe navigation
 - **Genre filtering** — filter your queue by genre tags as they build up

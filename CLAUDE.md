@@ -46,7 +46,7 @@ Each layer imports only from layers below it. Never `ui/` from `services/`, neve
 - **`ui/share-overlay.js`** — share overlay element (outside `#app`)
 - **`services/queue.js`** — add from link (`addAlbumFromUrl` outcomes `added|exists|pending|failed`), `markListened`, `refreshAlbum`, backup export/replace
 - **`services/album-details.js`** — explore data (artist info/photo, tracklist) session caches; failed fetch stays retry-eligible
-- **`services/enrich.js`** — Deezer/TheAudioDB genre enrichment (`enrichTags`, `enrichUntagged` gated by `needsTagEnrichment`)
+- **`services/enrich.js`** — MusicBrainz/Deezer/TheAudioDB genre enrichment (`enrichTags`, `enrichUntagged` gated by `needsTagEnrichment`)
 - **`services/pending.js`** — retry loop resolving pending stubs, per-stub backoff
 - **`infra/api.js`** — network only: resolver (album extraction + cross-links + tracklists + Deezer artist data, see `backend/`), MusicBrainz, TheAudioDB. Never touches storage. (Last.fm dropped: its API went Pro-only 2026-12-01)
 - **`infra/storage.js`** — only localStorage module: queue (frozen cache; `updateAlbums`/`updateAlbum`/`replacePendingStub`), listened count, preferred service
@@ -62,7 +62,7 @@ Each layer imports only from layers below it. Never `ui/` from `services/`, neve
 2. `parseMusicLink()` validates URL, identifies service
 3. `resolveAlbum()` calls resolver, which fetches pasted album page itself, extracts title/artist/cover/year, cross-links Deezer + Apple Music → saved to localStorage as `links: { spotify?, apple?, youtube?, … }` (exact links only; search-link fallbacks for other services built on the fly by `domain/music-services.js`, not stored)
 4. If resolver unreachable (retryable error), pending stub saved, retried on next app open via `resolvePending()`
-5. `enrichTags()` fires async to fetch Deezer + TheAudioDB genre tags → updates saved album, re-renders
+5. `enrichTags()` fires async to fetch MusicBrainz genre tags (Deezer tops up, TheAudioDB last resort) → updates saved album, re-renders
 6. Artist bio/photo/similar artists fetched on-demand via `fetchArtistInfo()` when user expands a card
 7. Listen button opens user's preferred service (configurable in profile; falls back through available links)
 

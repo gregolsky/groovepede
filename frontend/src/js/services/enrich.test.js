@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { enrichTags } from './enrich.js';
+import { enrichTags, enrichUntagged } from './enrich.js';
 import { _setThrottles } from '../infra/api.js';
 import { loadAlbums } from '../infra/storage.js';
 
@@ -32,16 +32,49 @@ describe('enrichTags', () => {
   }
 
   /**
-   * Answer by host — the two sources are asked in parallel. A source given as
+   * Answer by host — the sources are asked in turn. A source given as
    * a number fails with that status; `onCall` runs before each answer.
    */
-  function route({ audiodb = { artists: [] }, deezer = { image: null, genres: [] }, onCall } = {}) {
+  function route({ musicbrainz = { 'release-groups': [] }, audiodb = { artists: [] }, deezer = { image: null, genres: [] }, onCall } = {}) {
     return vi.spyOn(globalThis, 'fetch').mockImplementation(async url => {
       onCall?.(String(url));
-      const body = String(url).includes('theaudiodb.com') ? audiodb : deezer;
+      const body = String(url).includes('musicbrainz.org') ? musicbrainz : String(url).includes('theaudiodb.com') ? audiodb : deezer;
       return typeof body === 'number' ? { ok: false, status: body } : { ok: true, status: 200, json: async () => body };
     });
   }
+  const mbTags = (...names) => ({ 'release-groups': [{
+    title: 'OK Computer', 'artist-credit': [{ name: 'Radiohead' }], tags: names.map(name => ({ name, count: 1 })),
+  }] });
+  const hosts = spy => spy.mock.calls.map(([url]) => new URL(url).hostname);
+
+  it('asks nobody else when MusicBrainz has enough tags', async () => {
+    seed({ id: 'album-1' });
+    const spy = route({ musicbrainz: mbTags('art rock', 'electronic', 'experimental') });
+    await enrichTags('album-1', 'Radiohead');
+    expect(loadAlbums()[0].tags).toEqual(['art rock', 'electronic', 'experimental']);
+    expect(loadAlbums()[0].tagsCheckedAt).toBeDefined();
+    expect(hosts(spy)).toEqual(['musicbrainz.org']);
+  });
+
+  it('tops up a thin MusicBrainz answer with Deezer genres', async () => {
+    seed({ id: 'album-1' });
+    route({ musicbrainz: mbTags('art rock'), deezer: { genres: ['Alternative'] } });
+    await enrichTags('album-1', 'Radiohead');
+    expect(loadAlbums()[0].tags).toEqual(['art rock', 'alternative']);
+  });
+
+  it('saves Deezer genres without a stamp when MusicBrainz failed, so the next boot retries', async () => {
+    seed({ id: 'album-1' });
+    route({ musicbrainz: 503, deezer: { genres: ['Electro'] } });
+    await enrichTags('album-1', 'Radiohead');
+    expect(loadAlbums()[0].tags).toEqual(['electro']);
+    expect(loadAlbums()[0].tagsCheckedAt).toBeUndefined();
+
+    route({ musicbrainz: mbTags('bitpop', 'electropunk', 'chiptune') });
+    await enrichUntagged();
+    expect(loadAlbums()[0].tags).toEqual(['electro', 'bitpop', 'electropunk', 'chiptune']);
+  });
+
   const adb = (fields) => ({ artists: [{ strArtist: 'Radiohead', ...fields }] });
 
   it('uses the album\'s Deezer genres and leaves TheAudioDB\'s rate limit alone', async () => {
@@ -50,8 +83,7 @@ describe('enrichTags', () => {
     const onUpdate = vi.fn();
     await enrichTags('album-1', 'Radiohead', onUpdate);
     expect(loadAlbums()[0].tags).toEqual(['rock', 'alternative']);
-    expect(spy).toHaveBeenCalledOnce();
-    expect(String(spy.mock.calls[0][0])).toContain('/v1/artist');
+    expect(hosts(spy)).not.toContain('www.theaudiodb.com');
     expect(onUpdate).toHaveBeenCalledOnce();
   });
 
@@ -103,12 +135,11 @@ describe('enrichTags', () => {
     expect(loadAlbums()[0].tagsCheckedAt).toBeUndefined();
   });
 
-  it('asks only TheAudioDB when the album has no Deezer link', async () => {
+  it('skips Deezer when the album has no Deezer link', async () => {
     seed({ id: 'album-1', links: {} });
     const spy = route({ audiodb: adb({ strGenre: 'Alternative Rock' }) });
     await enrichTags('album-1', 'Radiohead');
-    expect(spy).toHaveBeenCalledOnce();
-    expect(String(spy.mock.calls[0][0])).toContain('theaudiodb.com');
+    expect(hosts(spy)).toEqual(['musicbrainz.org', 'www.theaudiodb.com']);
     expect(loadAlbums()[0].tags).toEqual(['alternative rock']);
     expect(loadAlbums()[0].tagsCheckedAt).toBeDefined();
   });

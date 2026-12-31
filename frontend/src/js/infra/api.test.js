@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { resolveAlbum, parseMbRelease, resolveAlbumMusicBrainz, resolveAlbumResilient, _setThrottles, normalizeAlbumStr, fetchAudiodbArtist, audiodbBio, audiodbImage, audiodbTags, fetchDeezerArtistData, fetchAlbumTracks, fetchArtistInfo } from './api.js';
+import { resolveAlbum, parseMbRelease, resolveAlbumMusicBrainz, resolveAlbumResilient, _setThrottles, normalizeAlbumStr, fetchMusicbrainzTags, fetchAudiodbArtist, audiodbBio, audiodbImage, audiodbTags, fetchDeezerArtistData, fetchAlbumTracks, fetchArtistInfo } from './api.js';
 import { isApiError } from '../lib/api-error.js';
 import { _resetBeaconState } from './beacon.js';
 
@@ -424,6 +424,43 @@ const DZ_PIC = 'https://cdn-images.dzcdn.net/images/artist/09bbbb9b4f4cab65db1e6
 const ADB_PIC = 'https://r2.theaudiodb.com/images/media/artist/thumb/blzer-566becc4435d3.jpg';
 
 const okJson = (body) => ({ ok: true, status: 200, json: async () => body });
+
+describe('fetchMusicbrainzTags', () => {
+  beforeEach(() => { resetThrottles(); vi.restoreAllMocks(); });
+  const group = (year, tags, extra = {}) => ({
+    title: 'Crystal Castles', 'first-release-date': `${year}-03-18`, 'artist-credit': [{ name: 'Crystal Castles' }],
+    tags: Object.entries(tags).map(([name, count]) => ({ name, count })), ...extra,
+  });
+  const answer = (...groups) => vi.spyOn(globalThis, 'fetch').mockResolvedValue(okJson({ 'release-groups': groups }));
+
+  it('picks the same-titled album by year and ranks its tags by votes, dropping voted-down ones', async () => {
+    answer(group(2010, { rock: 9 }), group(2008, { trance: 1, noise: 0, bitpop: 6, electropop: 5 }));
+    expect(await fetchMusicbrainzTags('Crystal Castles', 'Crystal Castles', '2008')).toEqual(['bitpop', 'electropop', 'trance']);
+  });
+
+  it('takes the best match when no year fits, and never another artist or title', async () => {
+    answer(group(2008, { bitpop: 1 }));
+    expect(await fetchMusicbrainzTags('Crystal Castles', 'Crystal Castles', null)).toEqual(['bitpop']);
+    answer(group(2008, { bitpop: 1 }, { 'artist-credit': [{ name: 'Tribute Band' }] }), group(2008, { rock: 1 }, { title: 'Other' }));
+    expect(await fetchMusicbrainzTags('Crystal Castles', 'Crystal Castles', '2008')).toEqual([]);
+  });
+
+  it('searches without the edition suffix and escapes quotes', async () => {
+    const spy = answer();
+    await fetchMusicbrainzTags('A "B" C', 'Title (Deluxe Edition)', null);
+    expect(new URL(spy.mock.calls[0][0]).searchParams.get('query')).toBe('releasegroup:"Title" AND artist:"A \\"B\\" C"');
+  });
+
+  it('asks again when MusicBrainz is busy, and gives up with an ApiError', async () => {
+    const busy = { ok: false, status: 503 };
+    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(busy)
+      .mockResolvedValueOnce(okJson({ 'release-groups': [group(2008, { bitpop: 1 })] }));
+    expect(await fetchMusicbrainzTags('Crystal Castles', 'Crystal Castles', '2008')).toEqual(['bitpop']);
+    spy.mockReset().mockResolvedValue(busy);
+    expect(isApiError(await fetchMusicbrainzTags('Crystal Castles', 'Crystal Castles', '2008'))).toBe(true);
+    expect(spy).toHaveBeenCalledTimes(3);
+  });
+});
 
 describe('fetchAudiodbArtist', () => {
   beforeEach(() => { resetThrottles(); vi.restoreAllMocks(); });

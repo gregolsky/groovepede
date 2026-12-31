@@ -73,7 +73,7 @@ export async function stubExternals(context, { resolver = makeAlbumResponse() } 
 
   // Artist bio / photo / genres (browser-direct) — "no such artist".
   await context.route('https://www.theaudiodb.com/**', route => route.fulfill(json({ artists: null })));
-  // MusicBrainz is only reached as the resolver's fallback; 404 = "no match".
+  // MusicBrainz: album tags, and the resolver's fallback; 404 = "no match".
   await context.route('https://musicbrainz.org/**', route => route.fulfill(json({}, 404)));
 
   if (resolver !== null) {

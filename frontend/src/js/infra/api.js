@@ -265,6 +265,10 @@ export async function resolveAlbumResilient(sourceUrl, { service } = {}) {
   return lastResolverErr; // both failed — caller leaves stub pending
 }
 
+const stripEdition = s => s
+  .replace(/\s*[-–—:]\s*(single|ep|album|remaster(?:ed)?|deluxe(?:\s+edition)?|expanded(?:\s+edition)?|bonus\s+tracks?|anniversary\s+edition|special\s+edition)\s*$/i, '')
+  .replace(/\s*\((?:deluxe|remaster(?:ed)?|expanded|bonus\s+tracks?|anniversary|special|edition|version)[^)]*\)/gi, '');
+
 /**
  * Normalise an album/artist string for fuzzy matching:
  * - Unicode NFKD + strip combining diacritics
@@ -273,12 +277,7 @@ export async function resolveAlbumResilient(sourceUrl, { service } = {}) {
  */
 export function normalizeAlbumStr(s) {
   if (!s) return '';
-  return s
-    .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-    .replace(/\s*[-–—:]\s*(single|ep|album|remaster(?:ed)?|deluxe(?:\s+edition)?|expanded(?:\s+edition)?|bonus\s+tracks?|anniversary\s+edition|special\s+edition)\s*$/i, '')
-    .replace(/\s*\((?:deluxe|remaster(?:ed)?|expanded|bonus\s+tracks?|anniversary|special|edition|version)[^)]*\)/gi, '')
+  return stripEdition(s.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase())
     .replace(/[^\p{L}\p{N}\s]/gu, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -324,6 +323,50 @@ export async function fetchAlbumTracks(albumId) {
   // (is429/retryAfterOf) to manage cooldown, so no translation layer needed.
   reportFailure('tracklist-fetch-failed', { msg: String(result._error), albumId, route: '/v1/tracks' });
   return result;
+}
+
+// ── Album genre tags (MusicBrainz) ────────────────────────────────────────────
+
+const MB_BUSY_TRIES = 3;
+const mbPhrase = s => `"${s.replace(/["\\]/g, '\\$&')}"`; // Lucene phrase
+
+/**
+ * An album's crowd-voted tags from MusicBrainz, most votes first; `[]` when it
+ * doesn't know the album, or an ApiError. Strict artist + title match; `year`
+ * separates same-titled albums (Crystal Castles 2008 and 2010).
+ */
+export async function fetchMusicbrainzTags(artist, title, year) {
+  const wantArtist = normalizeAlbumStr(artist);
+  const wantTitle  = normalizeAlbumStr(title);
+  if (!wantArtist || !wantTitle) return []; // folds to '' — would "match" any other such name
+  const params = new URLSearchParams({
+    query: `releasegroup:${mbPhrase(stripEdition(title))} AND artist:${mbPhrase(artist)}`, fmt: 'json', limit: '10',
+  });
+
+  let data;
+  // MusicBrainz answers 503 whenever it is briefly busy, so ask again — each
+  // try takes its own throttle slot and is paced like any other call.
+  for (let i = 0; i < MB_BUSY_TRIES; i++) {
+    if (throttles.musicbrainz.coolingDown()) return apiError(429);
+    data = await throttles.musicbrainz.run(async () => {
+      try {
+        const res = await fetchWithTimeout(`${MUSICBRAINZ_BASE}/release-group?${params}`);
+        if (!checkResponse('musicbrainz:release-group', res)) return statusError(res);
+        return await res.json();
+      } catch (err) {
+        return reportRejection('musicbrainz:release-group', err);
+      }
+    });
+    if (data?._error !== 503) break;
+  }
+  if (isApiError(data)) return data;
+
+  const matches = (data?.['release-groups'] || []).filter(g =>
+    normalizeAlbumStr(g?.title) === wantTitle &&
+    (g['artist-credit'] || []).some(c => [c?.name, c?.artist?.name].some(n => normalizeAlbumStr(n) === wantArtist)));
+  const match = matches.find(g => year && g['first-release-date']?.startsWith(String(year))) || matches[0];
+  const voted = (match?.tags || []).filter(t => t?.count > 0).sort((a, b) => b.count - a.count);
+  return cleanTags(voted, artist);
 }
 
 // ── Artist info ───────────────────────────────────────────────────────────────

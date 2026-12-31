@@ -280,10 +280,15 @@ describe('needsTagEnrichment', () => {
 
   it('treats year-only tags as no tags', () => {
     expect(needsTagEnrichment(album({ tags: ['1997', '1990s'] }), NOW)).toBe(true);
-    expect(needsTagEnrichment(album({ tags: ['1997', 'shoegaze'] }), NOW)).toBe(false);
+    expect(needsTagEnrichment(album({ tags: ['1997', 'shoegaze', 'noise', 'dream pop'] }), NOW)).toBe(false);
   });
 
-  it('skips an album Last.fm was asked about recently, rechecking after 30 days', () => {
+  it('counts one or two genres as thin, still worth another look', () => {
+    expect(needsTagEnrichment(album({ tags: ['electro'] }), NOW)).toBe(true);
+    expect(needsTagEnrichment(album({ tags: ['electro', 'pop', 'rock'] }), NOW)).toBe(false);
+  });
+
+  it('skips an album the sources were asked about recently, rechecking after 30 days', () => {
     const at = d => new Date(NOW - d * DAY).toISOString();
     expect(needsTagEnrichment(album({ tagsCheckedAt: at(2) }), NOW)).toBe(false);
     expect(needsTagEnrichment(album({ tagsCheckedAt: at(31) }), NOW)).toBe(true);

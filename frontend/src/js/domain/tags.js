@@ -51,6 +51,7 @@ const JUNK_TAGS = new Set([
   'seen live', 'favorites', 'favourite', 'under 2000 listeners',
   'albums i own', 'vinyl', 'cd', 'digital', 'owned', 'wishlist',
   'awesome', 'amazing', 'love', 'favourite song',
+  'self-titled', 'british', 'britannique', 'canadian',
 ]);
 
 function normalizeForCompare(s) {
