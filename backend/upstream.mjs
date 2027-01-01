@@ -9,6 +9,7 @@
 export const UA            = 'Groovepede-Resolver/1.0 (+https://groovepede.gregolsky.pl)';
 export const DEEZER_BASE   = 'https://api.deezer.com';
 export const ITUNES_BASE   = 'https://itunes.apple.com';
+export const MUSICBRAINZ_BASE = 'https://musicbrainz.org/ws/2';
 export const SPOTIFY_ACCOUNTS_BASE = 'https://accounts.spotify.com';
 export const SPOTIFY_API_BASE      = 'https://api.spotify.com/v1';
 

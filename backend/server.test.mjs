@@ -355,3 +355,26 @@ test('createSqliteCache: put overwrites an existing key (upsert)', async () => {
   assert.deepEqual(await cache.get('k1'), { v: 2 });
   cache._close();
 });
+
+test('handleRequest: /v1/tags queues under the address nginx passes in X-Real-IP', async () => {
+  const url = 'https://www.deezer.com/album/302127';
+  const jobs = [];
+  const res = mockRes();
+  await handleRequest(
+    mockReq({ url: `/v1/tags?url=${encodeURIComponent(url)}`, headers: { 'x-gp-token': makeToken(`tags:${url}`), 'x-real-ip': '192.0.2.7' } }),
+    res,
+    {
+      cache: { get: async k => (k.startsWith('album:') ? { title: 'Discovery', artist: 'Daft Punk', year: 2001 } : null), put: async () => {} },
+      tagQueue: { add: job => { jobs.push(job); return 'queued'; } },
+    });
+  assert.equal(res.statusCode, 202);
+  assert.equal(jobs[0].ip, '192.0.2.7');
+});
+
+test('handleRequest: a path nginx and URL() read differently is a 404, so it cannot dodge nginx\'s per-route limits', async () => {
+  for (const path of ['//v1/v1/tags', '//x/v1/tags', '/v1\\tags', '/v1/./tags', '/v1/x/../log']) {
+    const res = mockRes();
+    await handleRequest(mockReq({ url: `${path}?url=x`, headers: { 'x-real-ip': '192.0.2.7' } }), res, { cache: noCache });
+    assert.equal(res.statusCode, 404, path);
+  }
+});

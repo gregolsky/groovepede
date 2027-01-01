@@ -49,4 +49,4 @@ jobs:
           cache: npm
           cache-dependency-path: backend/package-lock.json
       - run: npm ci
-      - run: node --test resolver-core.test.mjs server.test.mjs
+      - run: node --test *.test.mjs

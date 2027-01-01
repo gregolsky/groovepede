@@ -8,7 +8,7 @@
  *   upstream.mjs    fetchUpstream / resolveRedirect, UpstreamFetchError, base URLs
  *   extractors.mjs  host allowlist, per-service album-page extraction
  *   crosslink.mjs   cross-service links by exact name match, Spotify app token
- *   this file       cache TTLs, the shared request pipeline, the four endpoints
+ *   this file       cache TTLs, the shared request pipeline, the five endpoints
  *
  * Everything the others export is re-exported here, so callers keep a single
  * import. History: this replaced a wholesale Odesli proxy when Odesli's public
@@ -21,7 +21,7 @@ import { NOOP_LOGGER } from './logger.mjs';
 import { corsHeaders, verifyTokenDetailed } from './auth.mjs';
 import { DEEZER_BASE, UpstreamFetchError, fetchUpstream } from './upstream.mjs';
 import { EXTRACTORS, serviceForHost, normalizeUrl, slugFromPath } from './extractors.mjs';
-import { normalizeArtist, crossLinkDeezer, crossLinkApple, crossLinkSpotify } from './crosslink.mjs';
+import { normalizeArtist, stripEdition, foldsToNothing, crossLinkDeezer, crossLinkApple, crossLinkSpotify } from './crosslink.mjs';
 
 export * from './auth.mjs';
 export * from './upstream.mjs';
@@ -36,10 +36,32 @@ export const TRACKS_TTL_S  = 60 * 60 * 24 * 30;            // 30 days — trackl
 // ── Shared request pipeline ──────────────────────────────────────────────────
 
 /**
- * The steps every signed JSON endpoint (/v1/album, /v1/artist, /v1/tracks)
+ * Cache read → compute → cache write. Cache errors are logged, never fatal.
+ * A 200 with ttlS is cached for that long; anything else isn't.
+ */
+async function throughCache({ cache, logger, route, key, compute }) {
+  try {
+    const hit = await cache.get(key);
+    if (hit) return { status: 200, body: hit };
+  } catch (err) {
+    logger.warn({ route, key, err: err.message }, 'cache get error (non-fatal)');
+  }
+
+  const { status, body, ttlS } = await compute();
+  if (status === 200 && ttlS) {
+    try {
+      await cache.put(key, body, ttlS);
+    } catch (err) {
+      logger.warn({ route, key, err: err.message }, 'cache put error (non-fatal)');
+    }
+  }
+  return { status, body };
+}
+
+/**
+ * The steps every signed JSON endpoint (/v1/album, /v1/artist, /v1/tracks, /v1/tags)
  * shares, in the one order they must run: CORS and the OPTIONS preflight →
- * token check (403, logged) → input parsing (400) → cache read → compute →
- * cache write. Cache errors are logged and never fatal. Each endpoint supplies
+ * token check (403, logged) → input parsing (400) → throughCache. Each endpoint supplies
  * only what differs. Transport-agnostic: adapters pass parsed inputs plus a
  * cache adapter and translate the returned {statusCode, headers, body}.
  *
@@ -49,7 +71,7 @@ export const TRACKS_TTL_S  = 60 * 60 * 24 * 30;            // 30 days — trackl
  * @param {() => {error:string}|object} p.parse  `{ error }` for a 400; otherwise
  *        the parsed input, handed to cacheKey and compute — so what they
  *        depend on is explicit, not state parse() left behind in a closure
- * @param {(input:object) => string} p.cacheKey
+ * @param {(input:object) => string} [p.cacheKey]  omitted: compute does its own caching
  * @param {(input:object) => Promise<{status:number, body:any, ttlS?:number}>} p.compute
  *        a 200 with ttlS is cached for that long; without ttlS it isn't.
  */
@@ -68,22 +90,9 @@ async function signedJsonEndpoint({ method, origin, token, cache, logger, route,
   const input = parse();
   if (input.error) return reply(400, { _error: input.error });
 
-  const key = cacheKey(input);
-  try {
-    const hit = await cache.get(key);
-    if (hit) return reply(200, hit);
-  } catch (err) {
-    logger.warn({ route, key, err: err.message }, 'cache get error (non-fatal)');
-  }
-
-  const { status, body, ttlS } = await compute(input);
-  if (status === 200 && ttlS) {
-    try {
-      await cache.put(key, body, ttlS);
-    } catch (err) {
-      logger.warn({ route, key, err: err.message }, 'cache put error (non-fatal)');
-    }
-  }
+  const { status, body } = cacheKey
+    ? await throughCache({ cache, logger, route, key: cacheKey(input), compute: () => compute(input) })
+    : await compute(input);
   return reply(status, body);
 }
 
@@ -126,20 +135,24 @@ export async function albumRequest({ method, origin, url, token, cache, fetchImp
     method, origin, token, cache, logger,
     route: '/v1/album',
     signedPayload: url || '',
-    parse: () => {
-      if (!url) return { error: 'missing url' };
-      let parsed;
-      try { parsed = new URL(url); } catch { return { error: 'bad url' }; }
-      const service = serviceForHost(parsed.hostname);
-      return service ? { parsed, service } : { error: 'unsupported url' };
-    },
-    // v2: v1 entries were cross-linked while non-Latin names folded to '', so
-    // such an album could carry another album's links — don't serve those.
-    // v3: v2 entries can hold a Deezer miss the plain-search retry now finds.
-    cacheKey: () => `album:v3:${normalizeUrl(url)}`,
+    parse: () => parseAlbumUrl(url),
+    cacheKey: () => albumCacheKey(url),
     compute: ({ parsed, service }) => computeAlbum({ url, parsed, service, fetchImpl, logger }),
   });
 }
+
+function parseAlbumUrl(url) {
+  if (!url) return { error: 'missing url' };
+  let parsed;
+  try { parsed = new URL(url); } catch { return { error: 'bad url' }; }
+  const service = serviceForHost(parsed.hostname);
+  return service ? { parsed, service } : { error: 'unsupported url' };
+}
+
+// v2: v1 entries were cross-linked while non-Latin names folded to '', so
+// such an album could carry another album's links — don't serve those.
+// v3: v2 entries can hold a Deezer miss the plain-search retry now finds.
+const albumCacheKey = url => `album:v3:${normalizeUrl(url)}`;
 
 // Every service an extracted album is cross-linked to (skipping its own).
 const CROSS_LINKERS = { deezer: crossLinkDeezer, apple: crossLinkApple, spotify: crossLinkSpotify };
@@ -198,6 +211,52 @@ async function computeAlbum({ url, parsed, service, fetchImpl, logger }) {
     links,
   };
   return { status: 200, body, ttlS: crossLinkHadFailure ? PARTIAL_TTL_S : ALBUM_TTL_S };
+}
+
+// ── /v1/tags ────────────────────────────────────────────────────────────────
+
+/**
+ * An album's MusicBrainz genre tags, most votes first and otherwise raw — the
+ * app cleans them. Takes the album's link, like /v1/album. That doesn't make
+ * the names trustworthy: anyone can title a YouTube video. The queue's limits
+ * are what bounds abuse.
+ *
+ * 200 `{ tags }`, or 202 `{ pending: true }` while the queue (tag-queue.mjs)
+ * works on it: ask again later. 429/503 when this client, or everyone, has too
+ * many waiting. Never 404: that means an unknown path on this server.
+ *
+ * @param {string} p.ip  client address, for the per-client limit only
+ * @param {{add(job):string}} p.queue
+ */
+export async function tagsRequest({ method, origin, url, ip, token, cache, queue, fetchImpl = fetch, logger = NOOP_LOGGER }) {
+  const route = '/v1/tags';
+  return signedJsonEndpoint({
+    method, origin, token, cache, logger, route,
+    signedPayload: `tags:${url || ''}`,
+    parse: () => parseAlbumUrl(url),
+    compute: async ({ parsed, service }) => {
+      const album = await throughCache({
+        cache, logger, route, key: albumCacheKey(url),
+        compute: () => computeAlbum({ url, parsed, service, fetchImpl, logger }),
+      });
+      if (album.status !== 200) return album;
+      const { artist, title, year } = album.body;
+      if (foldsToNothing(artist, title)) return { status: 200, body: { tags: [] } };
+      // Keyed on the names as they are searched for, not folded further: else a
+      // made-up "Ab.bey Ro.ad" that finds nothing would answer for "Abbey Road".
+      const key = `tags:v1:${JSON.stringify([artist, stripEdition(title), String(year || '')]).toLowerCase()}`;
+      return throughCache({
+        cache, logger, route, key,
+        compute: () => {
+          const added = queue.add({ key, artist, title, year, ip });
+          if (added === 'queued') return { status: 202, body: { pending: true } };
+          logger.warn({ route, reason: added }, 'tag queue refused a job');
+          const status = added === 'full' ? 503 : 429;
+          return { status, body: { _error: status } };
+        },
+      });
+    },
+  });
 }
 
 // ── Artist images ───────────────────────────────────────────────────────────

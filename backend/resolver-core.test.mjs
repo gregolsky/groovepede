@@ -15,7 +15,7 @@ process.env.GP_PUBLIC_KEY = publicKey.export({ format: 'der', type: 'spki' }).to
 const core = await import('./resolver-core.mjs');
 const {
   albumRequest, verifyTokenDetailed, normalizeUrl, corsHeaders, _resetPublicKey,
-  artistRequest, artistCacheKey, crossLinkDeezer, crossLinkApple, normalizeArtist, normalizeAlbumTitle, isBlankArtistImage, pickArtistImage,
+  tagsRequest, artistRequest, artistCacheKey, crossLinkDeezer, crossLinkApple, normalizeArtist, normalizeAlbumTitle, isBlankArtistImage, pickArtistImage,
   _resetSpotifyToken, SERVICE_HOSTS, EXTRACTORS, tracksRequest, logRequest, LOG_MAX_BODY_BYTES,
   PARTIAL_TTL_S, ARTIST_TTL_S, publicKeyStatus,
 } = core;
@@ -96,6 +96,8 @@ test('contract: a token signed over the frontend payload is accepted by every ro
   ok(await artistRequest({ method: 'GET', origin: '', name: 'Bölzer', albumId: '',
     token: makeToken(signedPayload.artist('Bölzer', undefined)), cache: cacheHit, fetchImpl: failFetch }));
   ok(await logRequest({ method: 'POST', origin: '', body: '{}', token: makeToken(signedPayload.log()) }));
+  ok(await tagsRequest({ method: 'GET', origin: '', url: SPOTIFY, ip: '', queue: { add: () => 'queued' },
+    token: makeToken(signedPayload.tags(SPOTIFY)), cache: cacheHit, fetchImpl: failFetch }));
 });
 
 // ── normalizeUrl ────────────────────────────────────────────────────────────
@@ -1496,4 +1498,72 @@ test('artistRequest: unknown origin gets no CORS headers', async () => {
     token: artistToken('Bölzer'), cache: noCache, fetchImpl,
   });
   assert.equal(r.headers['access-control-allow-origin'], undefined);
+});
+
+// ── /v1/tags ────────────────────────────────────────────────────────────────
+
+const TAGS_ALBUM = { title: 'Crystal Castles', artist: 'Crystal Castles', year: 2008, links: {} };
+
+function tagsCall({ stored = {}, added = 'queued', url = SPOTIFY, token, fetchImpl = failFetch, method = 'GET' } = {}) {
+  const jobs = [];
+  const cache = { get: async k => stored[Object.keys(stored).find(p => k.startsWith(p))] ?? null, put: async () => {} };
+  const queue = { add: job => { jobs.push(job); return added; } };
+  return tagsRequest({ method, origin: '', url, ip: '192.0.2.1', token: token ?? makeToken(`tags:${url}`), cache, queue, fetchImpl })
+    .then(r => ({ r, jobs }));
+}
+
+test('tags: a known album is queued and answered with 202 pending', async () => {
+  const { r, jobs } = await tagsCall({ stored: { 'album:': TAGS_ALBUM } });
+  assert.equal(r.statusCode, 202);
+  assert.deepEqual(r.body, { pending: true });
+  assert.equal(jobs.length, 1);
+  const { key, ...rest } = jobs[0];
+  assert.match(key, /^tags:/);
+  assert.deepEqual(rest, { artist: 'Crystal Castles', title: 'Crystal Castles', year: 2008, ip: '192.0.2.1' });
+});
+
+test('tags: same-titled albums from different years do not share an entry', async () => {
+  const keyFor = async year => (await tagsCall({ stored: { 'album:': { ...TAGS_ALBUM, year } } })).jobs[0].key;
+  assert.notEqual(await keyFor(2008), await keyFor(2010));
+});
+
+test('tags: a differently spelled name cannot plant "no tags" on the real album', async () => {
+  const keyFor = async album => (await tagsCall({ stored: { 'album:': { ...TAGS_ALBUM, ...album } } })).jobs[0].key;
+  const real = await keyFor({ artist: 'The Beatles', title: 'Abbey Road' });
+  assert.notEqual(await keyFor({ artist: 'The Beatles', title: 'Ab.bey Ro.ad' }), real);
+  assert.equal(await keyFor({ artist: 'the beatles', title: 'Abbey Road (Remastered)' }), real);
+  assert.notEqual(await keyFor({ artist: 'a|b', title: 'c' }), await keyFor({ artist: 'a', title: 'b|c' }));
+});
+
+test('tags: cached tags are returned without queueing', async () => {
+  const { r, jobs } = await tagsCall({ stored: { 'album:': TAGS_ALBUM, 'tags:': { tags: ['bitpop'] } } });
+  assert.equal(r.statusCode, 200);
+  assert.deepEqual(r.body, { tags: ['bitpop'] });
+  assert.equal(jobs.length, 0);
+});
+
+test('tags: a full queue answers 503, a client over its share 429', async () => {
+  assert.equal((await tagsCall({ stored: { 'album:': TAGS_ALBUM }, added: 'full' })).r.statusCode, 503);
+  assert.equal((await tagsCall({ stored: { 'album:': TAGS_ALBUM }, added: 'client-full' })).r.statusCode, 429);
+});
+
+test('tags: an album not in the cache is resolved from its link; a failure there queues nothing', async () => {
+  const { r, jobs } = await tagsCall({ fetchImpl: failFetch });
+  assert.equal(r.statusCode, 503);
+  assert.equal(jobs.length, 0);
+});
+
+test('tags: a name MusicBrainz cannot match is answered empty, not queued', async () => {
+  for (const artist of ['!!!', null]) {
+    const { r, jobs } = await tagsCall({ stored: { 'album:': { ...TAGS_ALBUM, artist } } });
+    assert.deepEqual([r.statusCode, r.body, jobs.length], [200, { tags: [] }, 0]);
+  }
+});
+
+test('tags: bad token 403, unsupported link 400, preflight 204 — none reach the queue', async () => {
+  const evil = 'https://evil.example/album/1';
+  for (const [opts, status] of [[{ token: makeToken(SPOTIFY) }, 403], [{ url: evil }, 400], [{ url: '' }, 400], [{ method: 'OPTIONS' }, 204]]) {
+    const { r, jobs } = await tagsCall(opts);
+    assert.deepEqual([r.statusCode, jobs.length], [status, 0]);
+  }
 });

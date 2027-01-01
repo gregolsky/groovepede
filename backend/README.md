@@ -15,7 +15,8 @@ top-of-file comment and git history for the retired proxy code.
 request pipeline, re-exporting the rest — `auth.mjs` (ECDSA token verification,
 CORS), `upstream.mjs` (bounded upstream fetches, redirects), `extractors.mjs`
 (host allowlist, per-service extraction) and `crosslink.mjs` (cross-service
-links). `server.mjs` is the node:http + node:sqlite adapter around it. The
+links). `tag-queue.mjs` looks up genre tags in the background (below).
+`server.mjs` is the node:http + node:sqlite adapter around it. The
 Dockerfile copies every non-test `.mjs`, so a new module needs no Dockerfile
 change.
 
@@ -32,6 +33,7 @@ Browser (HTTPS, signed x-gp-token)
       · SQLite cache (node:sqlite, /data/cache.db)
   → the pasted album's own service (page fetch + extraction)
   → Deezer / Apple (free keyless search, cross-service links)
+  → MusicBrainz (genre tags, one queued request at a time)
 ```
 
 Three containers: `resolver` (Node), `nginx`, `tunnel` (cloudflared). Nothing is
@@ -205,6 +207,28 @@ TLS ends at Cloudflare's edge, which manages the certificate. nginx speaks plain
 HTTP on `:8080`, reachable only on the compose `tunnel` network, so there is no
 certificate on the Pi and nothing to renew.
 
+## Genre tags (`/v1/tags`)
+
+`GET /v1/tags?url=<album link>`, signed over `tags:<album link>`. Answers
+`200 {"tags":[…]}`, or `202 {"pending":true}` while a background worker looks
+the album up: ask again later.
+
+- **One worker, at most one MusicBrainz request a second** for the whole Pi, which
+  is MusicBrainz's per-IP limit. A failed lookup is retried after 5s, 30s, 2min,
+  10min, then hourly, and dropped after a day. Jobs are in SQLite, so restarts
+  keep them.
+- **Found tags are cached for 60 days**, "no tags" for a week.
+- **It takes a link, not names**, but names can still be made up (anyone can title
+  a YouTube video), so the limits below are the protection.
+- **Limits:** nginx allows 1 request/s per IP (burst 20); at most 50 waiting
+  albums per client (429) and 500 in total (503). Clients take turns. A
+  client is an IPv4 address or an IPv6 /64, kept only as a hash whose key changes
+  on every start (so a restart also resets the per-client count).
+- **Watch it:** `docker compose logs resolver | grep 'tag '` shows failed
+  lookups, refused jobs, "tag queue nearly full" at 80%, and an hourly summary.
+
+Deploy the resolver before any app version that calls this.
+
 ## Security posture
 
 - **No open ports.** The Pi accepts no inbound connections; cloudflared dials out.
@@ -219,6 +243,7 @@ certificate on the Pi and nothing to renew.
   not airtight auth.
 - **nginx per-IP rate limiting** (`RATE_LIMIT` / `RATE_LIMIT_BURST`) → 429 on abuse,
   keyed on the real client IP from `CF-Connecting-IP`.
+- **Tag queue limits** — see "Genre tags" above.
 - **AI-crawler blocking** — self-identifying training crawlers get `444`.
 - **Host allowlist** in the resolver (SSRF hygiene) — only known music-service hosts
   are fetched on the paste-er's behalf.
@@ -230,7 +255,7 @@ The trade-off: Cloudflare terminates TLS, so it sees API traffic in plain text.
 
 `nginx/app.conf.template` answers `GET /robots.txt` directly with
 `Disallow: /`, ahead of the `location /` proxy. This host has no page at any
-path — `/v1/album`, `/v1/artist`, `/healthz` are the only real routes, and
+path — `/v1/…` and `/healthz` are the only real routes, and
 Google discovered it purely via Certificate Transparency log monitoring, not a
 link from anywhere. A bare `GET /` from a compliant crawler is a 404 the
 resolver has no way to prevent; answering robots.txt in nginx first stops that

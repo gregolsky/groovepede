@@ -116,8 +116,7 @@ Always run before pushing (from `frontend/`):
 1. `npm run build` — verify production build succeeds
 2. `npm test` — verify all unit and E2E tests pass
 
-If `backend/` changed, also run `node --test backend/resolver-core.test.mjs
-backend/server.test.mjs` from repo root. `backend/` has a `package.json`
+If `backend/` changed, also run `node --test backend/*.test.mjs` from repo root. `backend/` has a `package.json`
 (pino, for structured logging — see `backend/logger.mjs`), so run `npm install`
 inside `backend/` first if `node_modules` not there yet; Dockerfile does
 its own `npm ci` as part of image build.

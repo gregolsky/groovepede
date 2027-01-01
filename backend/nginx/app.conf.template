@@ -11,6 +11,10 @@ limit_req_zone $binary_remote_addr zone=gp_rl:10m rate=${RATE_LIMIT};
 # either direction: a chatty beacon shouldn't crowd out real requests, and a
 # burst of real traffic shouldn't cost the beacon its budget either.
 limit_req_zone $binary_remote_addr zone=gp_log:10m rate=6r/m;
+# Own zone for /v1/tags too: its queue answers about one album a second for
+# everyone together, so nobody gains from asking faster, and a big library
+# polling for tags shouldn't use up that user's budget for adding albums.
+limit_req_zone $binary_remote_addr zone=gp_tags:10m rate=1r/s;
 
 # ── Access log ──────────────────────────────────────────────────────────────
 # API query strings carry the album URL a user pasted (with share ids that
@@ -131,7 +135,25 @@ server {
         proxy_read_timeout 5s;
     }
 
-    # This host has no page to serve at any path — /v1/album, /v1/artist and
+    # Genre tags, answered from a queue (backend/tag-queue.mjs).
+    location = /v1/tags {
+        if ($gp_blocked_bot) { return 444; }
+
+        limit_req zone=gp_tags burst=20 nodelay;
+        limit_req_status 429;
+
+        proxy_pass http://$gp_upstream:8787$request_uri;
+        proxy_set_header Host              $host;
+        proxy_set_header Origin            $http_origin;
+        # The queue's per-client limit keys on this; overwrites anything the client sent.
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # May have to resolve the album first, so the same budget as /v1/album.
+        proxy_read_timeout 25s;
+    }
+
+    # This host has no page to serve at any path — /v1/… and
     # /healthz are the only real routes, and everything else 404s from the
     # resolver (see resolver-core.mjs). A compliant crawler has no way to know
     # that without trying, and a bare GET / from Googlebot (found this host via
@@ -158,6 +180,7 @@ server {
         proxy_pass http://$gp_upstream:8787$request_uri;
         proxy_set_header Host              $host;
         proxy_set_header Origin            $http_origin;
+        proxy_set_header X-Real-IP         $remote_addr;
         proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
         # /v1/album fetches the pasted album page itself (8s budget, AbortSignal-

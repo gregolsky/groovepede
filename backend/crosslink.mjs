@@ -26,6 +26,11 @@ export function normalizeArtist(s) {
     .trim();
 }
 
+/** Drop a trailing "(Deluxe Edition)", "- EP", … from an album title. */
+export const stripEdition = s => s
+  .replace(/\s*[-–—:]\s*(single|ep|album|remaster(?:ed)?|deluxe(?:\s+edition)?|expanded(?:\s+edition)?|bonus\s+tracks?|anniversary\s+edition|special\s+edition)\s*$/i, '')
+  .replace(/\s*\((?:deluxe|remaster(?:ed)?|expanded|bonus\s+tracks?|anniversary|special|edition|version)[^)]*\)/gi, '');
+
 /**
  * Same fold as normalizeArtist, plus stripping the edition/reissue qualifiers
  * services routinely disagree on ("Deluxe Edition", "Remastered", …) before
@@ -34,12 +39,7 @@ export function normalizeArtist(s) {
  */
 export function normalizeAlbumTitle(s) {
   if (!s) return '';
-  return s
-    .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-    .replace(/\s*[-–—:]\s*(single|ep|album|remaster(?:ed)?|deluxe(?:\s+edition)?|expanded(?:\s+edition)?|bonus\s+tracks?|anniversary\s+edition|special\s+edition)\s*$/i, '')
-    .replace(/\s*\((?:deluxe|remaster(?:ed)?|expanded|bonus\s+tracks?|anniversary|special|edition|version)[^)]*\)/gi, '')
+  return stripEdition(s.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase())
     .replace(/[^\p{L}\p{N}\s]/gu, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -57,7 +57,7 @@ const stripQuotes = s => s.replace(/"/g, '');
 
 // A name that folds to '' (all punctuation, e.g. the band "!!!") would
 // "match" every other such name — no exact match is possible, so don't try.
-const foldsToNothing = (artist, title) => !normalizeArtist(artist) || !normalizeAlbumTitle(title);
+export const foldsToNothing = (artist, title) => !normalizeArtist(artist) || !normalizeAlbumTitle(title);
 
 export async function crossLinkDeezer(artist, title, fetchImpl) {
   if (foldsToNothing(artist, title)) return null;

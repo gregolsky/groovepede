@@ -12,5 +12,6 @@ export const signedPayload = {
   album:  url => url,
   tracks: albumId => `tracks:${albumId}`,
   artist: (name, albumId) => `artist:${name}|${albumId || ''}`,
+  tags:   url => `tags:${url}`,
   log:    () => 'log',
 };

@@ -17,9 +17,10 @@
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { albumRequest, artistRequest, tracksRequest, logRequest, publicKeyStatus, LOG_MAX_BODY_BYTES } from './resolver-core.mjs';
+import { albumRequest, artistRequest, tracksRequest, tagsRequest, logRequest, publicKeyStatus, LOG_MAX_BODY_BYTES } from './resolver-core.mjs';
 import { log, NOOP_LOGGER } from './logger.mjs';
 import { logQuery } from './log-query.mjs';
+import { createTagQueue } from './tag-queue.mjs';
 
 const PORT    = parseInt(process.env.PORT || '8787', 10);
 const DB_PATH = process.env.DB_PATH || '/data/cache.db';
@@ -108,7 +109,7 @@ function send(res, { statusCode, headers, body }) {
  * Node.js Readable so readBody's `.on()` calls work). `res` needs:
  * writeHead(code, headers), end(body).
  */
-export async function handleRequest(req, res, { cache, port = PORT, logger = NOOP_LOGGER }) {
+export async function handleRequest(req, res, { cache, tagQueue, port = PORT, logger = NOOP_LOGGER }) {
   const start = Date.now();
   const reqId = randomUUID().slice(0, 8);
   const rlog  = typeof logger.child === 'function' ? logger.child({ reqId }) : logger;
@@ -124,10 +125,21 @@ export async function handleRequest(req, res, { cache, port = PORT, logger = NOO
   const origWriteHead = res.writeHead.bind(res);
   res.writeHead = (code, headers) => { statusCode = code; return origWriteHead(code, headers); };
 
+  // Unknown paths: scanners, mostly (Cloudflare's path rule stops most first).
+  const notFound = p => {
+    rlog.warn({ path: p }, 'not found');
+    res.writeHead(404, { 'content-type': 'application/json' });
+    res.end('{"_error":"not found"}');
+  };
+
   try {
     const u = new URL(req.url, `http://localhost:${port}`);
     path = u.pathname;
     query = logQuery(u);
+
+    // nginx picks the rate limit from the path as sent; URL() reads some paths
+    // differently (//x/v1/tags is /v1/tags to it), which would dodge that limit.
+    if (u.pathname !== req.url.split('?')[0]) return notFound(u.pathname);
 
     if (u.pathname === '/healthz') {
       // `commit` lets a deploy verify THIS build is live, not just that some
@@ -164,6 +176,21 @@ export async function handleRequest(req, res, { cache, port = PORT, logger = NOO
       return;
     }
 
+    if (u.pathname === '/v1/tags') {
+      const r = await tagsRequest({
+        method: req.method,
+        origin: req.headers.origin || '',
+        url:    u.searchParams.get('url') || '',
+        ip:     req.headers['x-real-ip'] || '', // set by nginx, never the client's own
+        token:  req.headers['x-gp-token'] || '',
+        cache,
+        queue:  tagQueue,
+        logger: rlog,
+      });
+      send(res, r);
+      return;
+    }
+
     if (u.pathname === '/v1/log') {
       let body = '';
       if (req.method === 'POST') {
@@ -192,10 +219,7 @@ export async function handleRequest(req, res, { cache, port = PORT, logger = NOO
 
     // The only album-metadata endpoint — matches what the PWA calls.
     if (u.pathname !== '/v1/album') {
-      // Unknown paths: scanners, mostly (Cloudflare's path rule stops most first).
-      rlog.warn({ path: u.pathname }, 'not found');
-      res.writeHead(404, { 'content-type': 'application/json' });
-      res.end('{"_error":"not found"}');
+      notFound(u.pathname);
       return;
     }
 
@@ -223,7 +247,9 @@ export async function handleRequest(req, res, { cache, port = PORT, logger = NOO
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const cache = createSqliteCache(DB_PATH, log);
-  const server = createServer((req, res) => handleRequest(req, res, { cache, logger: log }));
+  const tagQueue = createTagQueue(DB_PATH, { cache, logger: log });
+  tagQueue.start();
+  const server = createServer((req, res) => handleRequest(req, res, { cache, tagQueue, logger: log }));
   server.listen(PORT, '0.0.0.0', () => {
     log.info({ port: PORT, dbPath: DB_PATH }, 'gp-resolver-pi listening');
     // Every signed request 403s unless the key is usable; say so once, loudly,
